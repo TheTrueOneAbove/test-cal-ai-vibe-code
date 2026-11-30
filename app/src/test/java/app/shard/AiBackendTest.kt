@@ -2,6 +2,7 @@ package app.shard
 
 import app.shard.data.ai.AiConfig
 import app.shard.data.ai.AiException
+import app.shard.data.ai.AiProtocol
 import app.shard.data.ai.AiProvider
 import app.shard.data.ai.AiToolSpec
 import app.shard.data.ai.AnthropicBackend
@@ -350,8 +351,21 @@ class AiBackendTest {
         assertFalse(ClaudeModels.isCurrent("claude-haiku-4-5"))
         assertTrue(ClaudeModels.supportsFallbacks("claude-sonnet-5-5"))
         assertFalse(ClaudeModels.supportsFallbacks("claude-haiku-5-5"))
-        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", AiConfig(AiProvider.Gemini, "k", "m").endpoint)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta", AiConfig(AiProvider.Gemini, "k", "m").endpoint)
+        assertEquals(AiProtocol.Gemini, AiProvider.Gemini.protocol)
         assertEquals("https://example.com/v1", AiConfig(AiProvider.Custom, "k", "m", baseUrl = " https://example.com/v1/ ").endpoint)
     }
 
+    @Test
+    fun `closing a claude backend happens off the calling thread`() {
+        // Closing evicts pooled TLS connections, which Android forbids on the main thread.
+        val closedOn = java.util.concurrent.CompletableFuture<Thread>()
+        val client = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(com.anthropic.client.AnthropicClient::class.java)) { _, method, _ ->
+            if (method.name == "close") closedOn.complete(Thread.currentThread())
+            null
+        } as com.anthropic.client.AnthropicClient
+        AnthropicBackend(AiConfig(AiProvider.Anthropic, "sk-ant-x", ClaudeModels.DEFAULT), "", tools, client).close()
+        val thread = closedOn.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue("closed on ${thread.name}", thread != Thread.currentThread())
+    }
 }

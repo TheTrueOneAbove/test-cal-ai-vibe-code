@@ -152,7 +152,7 @@ private val NoPress: () -> Float = { 0f }
 private val ShadowTint = Color.Black.copy(alpha = 0.35f)
 
 private fun DrawScope.drawPressGlow(progress: Float) {
-    if (progress > 0.001f) drawRect(Color.White.copy(alpha = 0.12f * progress))
+    if (progress > 0.001f) drawRect(Color.White.copy(alpha = 0.12f * progress.coerceAtMost(1f)))
 }
 
 /**

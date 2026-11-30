@@ -11,6 +11,7 @@ import app.shard.data.ai.AiProtocol
 import app.shard.data.ai.AiSettingsStore
 import app.shard.data.ai.AiToolbox
 import app.shard.data.ai.AnthropicBackend
+import app.shard.data.ai.GeminiBackend
 import app.shard.data.ai.LlmBackend
 import app.shard.data.ai.OpenAiCompatBackend
 import app.shard.data.ai.ShardAiPrompt
@@ -19,6 +20,7 @@ import app.shard.data.ai.ToolCall
 import app.shard.data.ai.ToolOutcome
 import app.shard.data.ai.TurnSink
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
@@ -90,7 +93,7 @@ class AiViewModel(
         val cfg = config.value ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty() || _running.value) return
-        val turn = sessionFor(cfg)
+        _running.value = true
         val reply = ChatMessage(++ids, fromUser = false, text = "", state = MessageState.Streaming)
         _messages.update { it + ChatMessage(++ids, fromUser = true, text = trimmed) + reply }
         val project = _context.value
@@ -101,7 +104,6 @@ class AiViewModel(
         }
 
         job = viewModelScope.launch {
-            _running.value = true
             val buffer = StringBuilder()
             val lock = Any()
             fun flush() {
@@ -148,7 +150,7 @@ class AiViewModel(
                 }
             }
             try {
-                turn.runTurn(prompt, sink)
+                sessionFor(cfg).runTurn(prompt, sink)
                 flush()
                 update(reply.id) { it.copy(state = MessageState.Done) }
             } catch (e: CancellationException) {
@@ -158,10 +160,10 @@ class AiViewModel(
             } catch (e: AiException) {
                 flush()
                 update(reply.id) { it.copy(state = MessageState.Failed, note = e.message, activities = it.activities.map { a -> a.copy(running = false) }) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 flush()
                 update(reply.id) {
-                    it.copy(state = MessageState.Failed, note = "Something went wrong: ${e.message ?: e::class.simpleName}", activities = it.activities.map { a -> a.copy(running = false) })
+                    it.copy(state = MessageState.Failed, note = "Something went wrong: ${e.message ?: e::class.java.simpleName}", activities = it.activities.map { a -> a.copy(running = false) })
                 }
             } finally {
                 flusher.cancel()
@@ -182,18 +184,23 @@ class AiViewModel(
         _messages.value = emptyList()
     }
 
-    /** Lists the models a key can use; also proves the key works. */
-    suspend fun fetchModels(draft: AiConfig): Result<List<AiModel>> {
-        val backend = backendFor(draft, systemPrompt = "")
-        return try {
-            Result.success(backend.listModels())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            backend.close()
+    /** Lists the models a key can use; also proves the key works. Never throws, except to cancel. */
+    suspend fun fetchModels(draft: AiConfig): Result<List<AiModel>> = try {
+        // Setting up a client takes a moment (the Claude SDK prepares its JSON handling), so it
+        // happens off the main thread, like everything else here.
+        val models = withContext(Dispatchers.Default) {
+            val backend = backendFor(draft, systemPrompt = "")
+            try {
+                backend.listModels()
+            } finally {
+                backend.close()
+            }
         }
+        Result.success(models)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e as? AiException ?: AiException("Couldn't load models: ${e.message ?: e::class.java.simpleName}", e))
     }
 
     fun save(config: AiConfig) {
@@ -209,11 +216,14 @@ class AiViewModel(
         session?.close()
     }
 
-    private fun sessionFor(cfg: AiConfig): ShardAiSession {
+    private suspend fun sessionFor(cfg: AiConfig): ShardAiSession {
         val current = session
         if (current != null && sessionConfig == cfg) return current
         current?.close()
-        return ShardAiSession(backendFor(cfg, ShardAiPrompt.system(curseForgeConnected())), toolbox).also {
+        session = null
+        val system = ShardAiPrompt.system(curseForgeConnected())
+        val backend = withContext(Dispatchers.Default) { backendFor(cfg, system) }
+        return ShardAiSession(backend, toolbox).also {
             session = it
             sessionConfig = cfg
         }
@@ -221,6 +231,7 @@ class AiViewModel(
 
     private fun backendFor(cfg: AiConfig, systemPrompt: String): LlmBackend = when (cfg.provider.protocol) {
         AiProtocol.Anthropic -> AnthropicBackend(cfg, systemPrompt, toolbox.specs)
+        AiProtocol.Gemini -> GeminiBackend(cfg, systemPrompt, toolbox.specs, http, json)
         AiProtocol.OpenAiCompatible -> OpenAiCompatBackend(cfg, systemPrompt, toolbox.specs, http, json)
     }
 

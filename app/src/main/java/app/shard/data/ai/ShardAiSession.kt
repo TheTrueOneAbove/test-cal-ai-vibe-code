@@ -1,6 +1,5 @@
 package app.shard.data.ai
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -77,10 +76,7 @@ class ShardAiSession(private val backend: LlmBackend, private val toolbox: ToolE
                     }
                 }
             }
-        } catch (e: CancellationException) {
-            backend.restore(before)
-            throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             backend.restore(before)
             throw e
         }

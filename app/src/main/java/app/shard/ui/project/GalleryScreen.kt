@@ -2,7 +2,6 @@ package app.shard.ui.project
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -55,6 +54,7 @@ import app.shard.ui.glass.GlassIconButton
 import app.shard.ui.glass.GlassLevel
 import app.shard.ui.glass.GlassScaffold
 import app.shard.ui.glass.liquidGlass
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import app.shard.ui.theme.vividTint
 import com.kyant.shapes.Capsule
@@ -181,7 +181,7 @@ private fun ZoomableImage(url: String, thumbUrl: String) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val targetOffset = if (target == 1f) Offset.Zero else (center - tap) * (target - 1f)
                     scope.launch {
-                        animate(0f, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { t, _ ->
+                        animate(0f, 1f, animationSpec = Motion.panel()) { t, _ ->
                             scale = startScale + (target - startScale) * t
                             offset = startOffset + (targetOffset - startOffset) * t
                         }

@@ -1,10 +1,6 @@
 package app.shard.data.ai
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,7 +20,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
-import kotlin.coroutines.coroutineContext
 
 /**
  * Any provider with an OpenAI-style Chat Completions endpoint (OpenAI, Gemini's OpenAI
@@ -78,7 +73,7 @@ class OpenAiCompatBackend(
         history += snapshot as List<JsonObject>
     }
 
-    override suspend fun step(onText: (String) -> Unit): StepResult = withContext(Dispatchers.IO) {
+    override suspend fun step(onText: (String) -> Unit): StepResult {
         val body = buildJsonObject {
             put("model", config.model)
             put("stream", true)
@@ -88,35 +83,33 @@ class OpenAiCompatBackend(
             }
             put("tools", toolsJson)
         }
-        val request = authorized(Request.Builder().url("${config.endpoint}/chat/completions"))
-            .header("Accept", "text/event-stream")
-            .post(body.toString().toRequestBody(JSON_TYPE))
-            .build()
-
         val accumulator = ChatStreamAccumulator(json)
-        val call = http.newCall(request)
-        val cancelOnStop = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
         try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) throw AiException(errorMessage(response))
-                val source = response.body.source()
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val line = source.readUtf8Line() ?: break
-                    accumulator.onLine(line)?.let(onText)
-                    if (accumulator.done) break
+            val request = authorized(Request.Builder().url("${config.endpoint}/chat/completions"))
+                .header("Accept", "text/event-stream")
+                .post(body.toString().toRequestBody(JSON_TYPE))
+                .build()
+            val call = http.newCall(request)
+            blockingIo(onCancel = call::cancel) { isCancelled ->
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw AiException(errorMessage(response))
+                    val source = response.body.source()
+                    while (!isCancelled()) {
+                        val line = source.readUtf8Line() ?: break
+                        accumulator.onLine(line)?.let { if (!isCancelled()) onText(it) }
+                        if (accumulator.done) break
+                    }
+                    accumulator.finish()?.let(onText)
                 }
-                accumulator.finish()?.let(onText)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiException) {
             throw e
         } catch (e: IOException) {
-            coroutineContext.ensureActive()
             throw AiException("Couldn't reach ${config.provider.label}. Check your connection.", e)
-        } finally {
-            cancelOnStop?.dispose()
+        } catch (e: Throwable) {
+            throw AiException("Something went wrong talking to ${config.provider.label}: ${e.message ?: e::class.java.simpleName}", e)
         }
 
         accumulator.error?.let { throw AiException("${config.provider.label}: $it") }
@@ -140,7 +133,7 @@ class OpenAiCompatBackend(
                 }
             }
         }
-        when {
+        return when {
             accumulator.finishReason == "content_filter" ->
                 StepResult(StopKind.Refusal, emptyList(), "${config.provider.label}'s safety filter blocked this response.")
             accumulator.finishReason == "length" -> StepResult(StopKind.MaxTokens, emptyList())
@@ -149,10 +142,11 @@ class OpenAiCompatBackend(
         }
     }
 
-    override suspend fun listModels(): List<AiModel> = withContext(Dispatchers.IO) {
+    override suspend fun listModels(): List<AiModel> = try {
         val request = authorized(Request.Builder().url("${config.endpoint}/models")).get().build()
-        try {
-            http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        blockingIo(onCancel = call::cancel) {
+            call.execute().use { response ->
                 if (!response.isSuccessful) throw AiException(errorMessage(response))
                 val root = json.parseToJsonElement(response.body.string()).jsonObject
                 val data = root["data"] as? JsonArray ?: root["models"] as? JsonArray ?: JsonArray(emptyList())
@@ -166,13 +160,17 @@ class OpenAiCompatBackend(
                     .sorted()
                     .map { AiModel(it, it) }
             }
-        } catch (e: AiException) {
-            throw e
-        } catch (e: IOException) {
-            throw AiException("Couldn't reach ${config.provider.label}. Check your connection and the endpoint URL.", e)
-        } catch (e: Exception) {
-            throw AiException("${config.provider.label} returned a model list Shard couldn't read. You can type a model name instead.", e)
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: AiException) {
+        throw e
+    } catch (e: IOException) {
+        throw AiException("Couldn't reach ${config.provider.label}. Check your connection and the endpoint URL.", e)
+    } catch (e: IllegalArgumentException) {
+        throw AiException("That endpoint URL or API key isn't valid. Check for typos or extra characters.", e)
+    } catch (e: Throwable) {
+        throw AiException("${config.provider.label} returned a model list Shard couldn't read. You can type a model name instead.", e)
     }
 
     private fun authorized(builder: Request.Builder): Request.Builder = builder

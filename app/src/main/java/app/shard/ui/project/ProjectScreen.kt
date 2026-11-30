@@ -2,7 +2,6 @@ package app.shard.ui.project
 
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -642,7 +641,7 @@ private fun ProjectTopBar(
                 haptics.performHapticFeedback(if (saved) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                 scope.launch {
                     heartScale.snapTo(0.82f)
-                    heartScale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f))
+                    heartScale.animateTo(1f, Motion.pop())
                 }
                 onToggleSaved()
             },

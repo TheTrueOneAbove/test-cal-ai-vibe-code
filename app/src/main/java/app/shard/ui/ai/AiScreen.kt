@@ -106,6 +106,8 @@ import app.shard.ui.theme.Shard
 import app.shard.util.Format
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -287,7 +289,7 @@ private fun Conversation(
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
     ) {
         items(reversed, key = { it.id }, contentType = { if (it.fromUser) "user" else "assistant" }) { message ->
-            Box(Modifier.animateItem(fadeInSpec = Motion.enter(), placementSpec = Motion.glide(), fadeOutSpec = null)) {
+            Box(Modifier.animateItem(fadeInSpec = Motion.enter(), placementSpec = Motion.offset, fadeOutSpec = null)) {
                 if (message.fromUser) UserBubble(message.text) else AssistantMessage(message, onOpenProject)
             }
         }
@@ -478,7 +480,7 @@ private fun InputBar(
             Spacer(Modifier.width(8.dp))
             AnimatedContent(
                 targetState = running,
-                transitionSpec = { (fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.8f)) togetherWith (fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.8f)) },
+                transitionSpec = { (fadeIn(Motion.enter(Motion.SHORT)) + scaleIn(Motion.pop(), initialScale = 0.6f)) togetherWith (fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.8f)) },
                 label = "send",
             ) { isRunning ->
                 val enabled = isRunning || text.isNotBlank()
@@ -529,34 +531,53 @@ private fun AiSetup(
     var error by remember { mutableStateOf<String?>(null) }
     var modelFilter by remember { mutableStateOf("") }
 
-    // Guess the provider from the key until the user picks one.
-    LaunchedEffect(key) {
+    fun draft() = AiConfig(provider = provider, apiKey = key.trim(), model = model.trim(), baseUrl = baseUrl.trim())
+
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+    fun loadModels(quiet: Boolean = false) {
+        loadJob?.cancel()
+        loading = true
+        if (!quiet) error = null
+        val request = draft().copy(model = model.ifBlank { "unused" })
+        loadJob = scope.launch {
+            try {
+                val result = viewModel.fetchModels(request)
+                // The key, provider or endpoint changed meanwhile: this answer is for an old draft.
+                if (draft().copy(model = request.model) != request) return@launch
+                result
+                    .onSuccess { list ->
+                        models = list
+                        error = null
+                        if (model.isBlank() || list.none { it.id == model }) {
+                            model = request.provider.suggestModel(list) ?: model
+                        }
+                    }
+                    .onFailure { error = it.message ?: "Couldn't load models." }
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    // Guess the provider from the key until the user picks one, then fetch its models once the
+    // key looks complete, so most people never have to type a model name.
+    LaunchedEffect(key, provider, baseUrl) {
+        loadJob?.cancel()
         if (!providerChosen) {
             AiProvider.detect(key)?.let { detected ->
                 if (detected != provider) {
                     provider = detected
                     model = detected.defaultModel.orEmpty()
                     models = null
+                    return@LaunchedEffect
                 }
             }
         }
-    }
-
-    fun draft() = AiConfig(provider = provider, apiKey = key.trim(), model = model.trim(), baseUrl = baseUrl.trim())
-
-    fun loadModels() {
-        loading = true
-        error = null
-        scope.launch {
-            viewModel.fetchModels(draft().copy(model = model.ifBlank { "unused" }))
-                .onSuccess { list ->
-                    models = list
-                    if (model.isBlank() || list.none { it.id == model }) {
-                        model = provider.defaultModel?.takeIf { d -> list.any { it.id == d } } ?: list.singleOrNull()?.id ?: model
-                    }
-                }
-                .onFailure { error = it.message ?: "Couldn't load models." }
-            loading = false
+        val trimmed = key.trim()
+        val endpointReady = provider != AiProvider.Custom || baseUrl.trim().startsWith("http")
+        if (models == null && trimmed.length >= 20 && endpointReady && !trimmed.contains(' ')) {
+            delay(600)
+            loadModels(quiet = true)
         }
     }
 
@@ -572,7 +593,7 @@ private fun AiSetup(
         Text("Connect an AI", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary, modifier = Modifier.padding(start = 4.dp))
         Spacer(Modifier.height(4.dp))
         Text(
-            "Use your own API key from Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, xAI, Mistral, DeepSeek, or any OpenAI-compatible server. The key is encrypted on this device and only sent to that provider.",
+            "Paste an API key from Claude (Anthropic), Google Gemini, OpenAI, OpenRouter, Groq, xAI, Mistral, DeepSeek, or any OpenAI-compatible server. Shard recognizes the provider and loads its models. The key is encrypted on this device and only sent to that provider.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -580,7 +601,15 @@ private fun AiSetup(
         Spacer(Modifier.height(18.dp))
         Column(Modifier.fillMaxWidth().glassCard(colors, RoundedRectangle(26.dp)).padding(14.dp)) {
             SectionLabel("API key", Modifier.padding(start = 4.dp, bottom = 8.dp))
-            SecretField(value = key, onValueChange = { key = it; error = null }, placeholder = provider.keyHint)
+            SecretField(
+                value = key,
+                onValueChange = {
+                    if (it.trim() != key.trim()) models = null
+                    key = it
+                    error = null
+                },
+                placeholder = provider.keyHint,
+            )
             Spacer(Modifier.height(16.dp))
             SectionLabel("Provider", Modifier.padding(start = 4.dp, bottom = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -598,12 +627,13 @@ private fun AiSetup(
             }
             if (provider.keysUrl.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                LinkChip("Get a key from ${provider.label}", indent = 0.dp) { runCatching { uri.openUri(provider.keysUrl) } }
+                val keySource = if (provider == AiProvider.Gemini) "Google AI Studio" else provider.label
+                LinkChip("Get a key from $keySource", indent = 0.dp) { runCatching { uri.openUri(provider.keysUrl) } }
             }
             if (provider == AiProvider.Custom) {
                 Spacer(Modifier.height(16.dp))
                 SectionLabel("Endpoint", Modifier.padding(start = 4.dp, bottom = 8.dp))
-                PlainField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "https://host/v1")
+                PlainField(value = baseUrl, onValueChange = { baseUrl = it; models = null }, placeholder = "https://host/v1")
             }
             Spacer(Modifier.height(16.dp))
             SectionLabel("Model", Modifier.padding(start = 4.dp, bottom = 8.dp))

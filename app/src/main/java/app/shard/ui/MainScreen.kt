@@ -3,8 +3,10 @@ package app.shard.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -46,6 +48,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -113,6 +116,17 @@ fun MainScreen(
                 collapsePx = (collapsePx - available.y).coerceIn(0f, collapseRange)
                 return Offset.Zero
             }
+
+            // When scrolling stops, the type bar finishes showing or hiding instead of staying half faded.
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val target = if (collapsePx > collapseRange / 2) collapseRange else 0f
+                if (collapsePx != target) {
+                    animate(collapsePx, target, animationSpec = Motion.panel()) { value, _ ->
+                        collapsePx = value.coerceIn(0f, collapseRange)
+                    }
+                }
+                return Velocity.Zero
+            }
         }
     }
 
@@ -124,7 +138,11 @@ fun MainScreen(
 
     GlassScaffold(
         overlay = {
-            AnimatedVisibility(visible = tab == 0, enter = fadeIn(Motion.enter()), exit = fadeOut(Motion.exit())) {
+            AnimatedVisibility(
+                visible = tab == 0,
+                enter = fadeIn(Motion.enter()) + slideInVertically(Motion.offset) { -it / 6 },
+                exit = fadeOut(Motion.exit()) + slideOutVertically(Motion.offset) { -it / 8 },
+            ) {
                 DiscoverHeader(
                     viewModel = discover,
                     collapse = typeBarCollapse,
@@ -135,7 +153,7 @@ fun MainScreen(
             AnimatedVisibility(
                 visible = !imeVisible,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp),
-                enter = slideInVertically(Motion.enter(Motion.LONG)) { it * 2 } + fadeIn(Motion.enter()),
+                enter = slideInVertically(Motion.offset) { it * 2 } + fadeIn(Motion.enter()),
                 exit = slideOutVertically(Motion.exit(200)) { it * 2 } + fadeOut(Motion.exit()),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -190,8 +208,11 @@ fun MainScreen(
     ) {
         AnimatedContent(
             targetState = tab,
-            // Fade-through: the old tab fades out quickly, the new one fades in just after.
-            transitionSpec = { fadeIn(Motion.enter(delay = 70)) togetherWith fadeOut(Motion.exit(110)) },
+            // Fade-through: the old tab fades out quickly, the new one fades and settles in just after.
+            transitionSpec = {
+                (fadeIn(Motion.enter(delay = 70)) + scaleIn(Motion.panel(), initialScale = 0.97f)) togetherWith
+                    fadeOut(Motion.exit(110))
+            },
             label = "tabs",
         ) { current ->
             when (current) {
@@ -222,6 +243,7 @@ fun MainScreen(
                     onAccent = { scope.launch { container.settings.setAccent(it) } },
                     onGlass = { scope.launch { container.settings.setGlass(it) } },
                     onShowBanners = { scope.launch { container.settings.setShowBanners(it) } },
+                    onSmoothness = { scope.launch { container.settings.setSmoothness(it) } },
                     modrinthAccount = modrinthAccount,
                     curseForgeConnected = curseForgeKey != null,
                     aiSummary = aiConfig?.let { "${it.provider.label} · ${it.model}" },

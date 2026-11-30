@@ -10,6 +10,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.SearchOff
@@ -47,15 +46,19 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,12 +79,16 @@ import app.shard.ui.components.icon
 import app.shard.ui.glass.GlassIconButton
 import app.shard.ui.glass.GlassLevel
 import app.shard.ui.glass.GlassSearchField
+import app.shard.ui.glass.LiquidIndicator
+import app.shard.ui.glass.liquidPill
 import app.shard.ui.glass.liquidGlass
 import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.text.NumberFormat
 
 /** Scrolling results. Lives inside the recorded backdrop layer. */
@@ -199,10 +206,14 @@ fun DiscoverContent(
 private fun ResultSummary(total: Int, type: ProjectType, sort: SortIndex, source: Source, visible: Boolean) {
     val colors = Shard.colors
     Box(Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 6.dp)) {
+        // While fading out (a new search is loading) it keeps showing the last results' summary
+        // instead of flashing "0 …" for the new type.
+        val text = "${NumberFormat.getIntegerInstance().format(total)} ${type.label.lowercase()} on ${source.label} · ${sort.label}"
+        var shown by remember { mutableStateOf(text) }
+        if (visible) shown = text
         AnimatedVisibility(visible = visible, enter = fadeIn(Motion.enter()), exit = fadeOut(Motion.exit())) {
-            val count = remember(total) { NumberFormat.getIntegerInstance().format(total) }
             Text(
-                "$count ${type.label.lowercase()} on ${source.label} · ${sort.label}",
+                shown,
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.textTertiary,
             )
@@ -312,54 +323,79 @@ private fun SourceToggle(source: Source, onToggle: () -> Unit) {
     }
 }
 
-/** One glass capsule with every project type; the selection is a tinted pill (no extra glass). */
+/**
+ * One glass capsule with every project type. The selection is a pill that slides between types
+ * like a drop of liquid (no extra glass pass).
+ */
 @Composable
 private fun TypeBar(selected: ProjectType, onSelect: (ProjectType) -> Unit, modifier: Modifier = Modifier) {
     val colors = Shard.colors
-    val listState = rememberLazyListState()
-    LaunchedEffect(selected) {
-        val index = ProjectType.entries.indexOf(selected)
-        val visible = listState.layoutInfo.visibleItemsInfo
-        val fullyVisible = visible.any { it.index == index && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }
-        if (!fullyVisible) listState.animateScrollToItem((index - 1).coerceAtLeast(0))
+    val types = ProjectType.entries
+    val scroll = rememberScrollState()
+    // Each type's horizontal bounds inside the scrolling row, in px.
+    val bounds = remember { mutableStateListOf<ClosedFloatingPointRange<Float>?>().apply { repeat(types.size) { add(null) } } }
+    val indicator = remember { LiquidIndicator() }
+    val selectedIndex = types.indexOf(selected)
+    val target = bounds.getOrNull(selectedIndex)
+
+    LaunchedEffect(selectedIndex, target) {
+        val range = target ?: return@LaunchedEffect
+        launch { indicator.moveTo(range.start, range.endInclusive) }
+        // Keep the selected type in view, with a little of its neighbour showing.
+        val margin = range.endInclusive - range.start
+        val visibleStart = scroll.value.toFloat()
+        val visibleEnd = visibleStart + scroll.viewportSize
+        when {
+            range.start < visibleStart -> scroll.animateScrollTo((range.start - margin / 2).roundToInt().coerceAtLeast(0), Motion.glide())
+            range.endInclusive > visibleEnd -> scroll.animateScrollTo((range.endInclusive - scroll.viewportSize + margin / 2).roundToInt(), Motion.glide())
+        }
     }
+
     Box(
         modifier
             .fillMaxWidth()
             .height(46.dp)
             .liquidGlass(Capsule(), GlassLevel.Bar),
     ) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            Modifier
+                .fillMaxSize()
+                .horizontalScroll(scroll)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
         ) {
-            itemsIndexed(ProjectType.entries, key = { _, t -> t.name }) { _, type ->
-                val isSelected = type == selected
-                val fill by animateColorAsState(
-                    if (isSelected) colors.accent.copy(alpha = 0.88f) else Color.Transparent,
-                    Motion.enter(Motion.SHORT),
-                    label = "typeFill",
-                )
-                val content by animateColorAsState(
-                    if (isSelected) colors.onAccent else colors.textPrimary,
-                    Motion.enter(Motion.SHORT),
-                    label = "typeContent",
-                )
-                Row(
+            if (target != null) {
+                Box(
                     Modifier
-                        .padding(vertical = 4.dp)
+                        .liquidPill(indicator) { 1f }
                         .fillMaxHeight()
-                        .clip(Capsule())
-                        .background(fill)
-                        .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(type) }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(type.icon, null, tint = content, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(type.label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
+                        .background(colors.accent.copy(alpha = 0.88f), Capsule()),
+                )
+            }
+            Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                types.forEachIndexed { index, type ->
+                    val isSelected = index == selectedIndex
+                    val content by animateColorAsState(
+                        if (isSelected) colors.onAccent else colors.textPrimary,
+                        Motion.enter(Motion.SHORT, delay = 40),
+                        label = "typeContent",
+                    )
+                    Row(
+                        Modifier
+                            .fillMaxHeight()
+                            .onPlaced { coordinates ->
+                                val x = coordinates.positionInParent().x
+                                val range = x..(x + coordinates.size.width)
+                                if (bounds[index] != range) bounds[index] = range
+                            }
+                            .clip(Capsule())
+                            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(type) }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(type.icon, null, tint = content, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(type.label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
+                    }
                 }
             }
         }

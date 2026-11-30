@@ -23,13 +23,17 @@ assistant. Built with Jetpack Compose.
   - **CurseForge**: CurseForge offers no account sign-in to third-party apps; its API is unlocked
     with a free API key from the [CurseForge for Studios console](https://console.curseforge.com/).
   - Tokens and keys are encrypted with an Android Keystore key and excluded from backups.
-- **Shard AI**: the sparkle button at the bottom right. Bring any API key: Anthropic (Claude,
-  via the official Java SDK), OpenAI, Google Gemini, OpenRouter, Groq, xAI, Mistral, DeepSeek, or any
-  OpenAI-compatible server. It streams replies and calls tools to search projects, read project
-  details and check versions, so answers come from real data. Results show up as tappable cards.
-  Opened from a project page, it knows which project you're looking at.
+- **Shard AI**: the sparkle button at the bottom right. Paste any API key: Anthropic (Claude,
+  via the official Java SDK), Google Gemini (native Gemini API, keys from Google AI Studio), OpenAI,
+  OpenRouter, Groq, xAI, Mistral, DeepSeek, or any OpenAI-compatible server. Shard recognizes the
+  provider from the key, loads its models and picks a sensible one. It streams replies and calls
+  tools to search projects, read project details and check versions, so answers come from real
+  data. Results show up as tappable cards. Opened from a project page, it knows which project
+  you're looking at.
 - **Themes**: System, Light, Dark and AMOLED (true black), five accent colors, and the glass
   style (Liquid / Frosted / Solid).
+- **Motion**: an Animation smoothness slider (Settings → Motion) from Snappy to Fluid, with a live
+  demo. The whole app follows it while you drag.
 
 ## Liquid glass
 
@@ -42,7 +46,10 @@ vibrancy, blur, lens refraction at the edges and a specular rim highlight.
 - To stay smooth, there are as few blur passes as possible. All project types share one glass bar,
   cards in lists use lightweight glass, and the tab bar's selection is a flat pill that turns into a
   refracting lens only while you touch or drag it.
-- Motion uses one set of easing curves and critically damped springs (`ui/theme/Motion.kt`).
+- Motion comes from one place (`ui/theme/Motion.kt`), tuned by the smoothness setting: glass
+  swells under the finger and settles with a soft wobble (even on quick taps), the tab selection
+  turns into a lens while it travels, selection pills stretch like liquid because their two edges
+  spring separately (`ui/glass/LiquidIndicator.kt`), and sheets keep the speed of your swipe.
 - Images in lists decode as single still frames sized to their slot. Description images are sized
   like on the web and capped to the screen, and broken images collapse instead of leaving gaps.
 - Refraction needs Android 13+ and blur needs Android 12+. Older devices get tinted panels.

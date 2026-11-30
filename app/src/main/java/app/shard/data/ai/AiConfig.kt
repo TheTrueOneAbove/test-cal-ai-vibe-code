@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-enum class AiProtocol { Anthropic, OpenAiCompatible }
+enum class AiProtocol { Anthropic, Gemini, OpenAiCompatible }
 
-/** Supported providers. Everything except Anthropic speaks the OpenAI Chat Completions format. */
+/** Supported providers. Claude and Gemini use their own APIs; the rest speak OpenAI Chat Completions. */
 enum class AiProvider(
     val label: String,
     val protocol: AiProtocol,
@@ -22,8 +22,8 @@ enum class AiProvider(
     val keyHint: String,
 ) {
     Anthropic("Anthropic (Claude)", AiProtocol.Anthropic, "https://api.anthropic.com", "https://console.anthropic.com/settings/keys", "sk-ant-…"),
+    Gemini("Google Gemini", AiProtocol.Gemini, "https://generativelanguage.googleapis.com/v1beta", "https://aistudio.google.com/apikey", "AIza…"),
     OpenAI("OpenAI", AiProtocol.OpenAiCompatible, "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "sk-…"),
-    Gemini("Google Gemini", AiProtocol.OpenAiCompatible, "https://generativelanguage.googleapis.com/v1beta/openai", "https://aistudio.google.com/apikey", "AIza…"),
     OpenRouter("OpenRouter", AiProtocol.OpenAiCompatible, "https://openrouter.ai/api/v1", "https://openrouter.ai/keys", "sk-or-…"),
     Groq("Groq", AiProtocol.OpenAiCompatible, "https://api.groq.com/openai/v1", "https://console.groq.com/keys", "gsk_…"),
     XAI("xAI", AiProtocol.OpenAiCompatible, "https://api.x.ai/v1", "https://console.x.ai", "xai-…"),
@@ -31,12 +31,19 @@ enum class AiProvider(
     DeepSeek("DeepSeek", AiProtocol.OpenAiCompatible, "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys", "sk-…"),
     Custom("Other (OpenAI-compatible)", AiProtocol.OpenAiCompatible, "", "", "API key");
 
-    /** Model to preselect; null means "pick from the provider's list". */
+    /** Model to preselect before the list is loaded; null means "pick from the provider's list". */
     val defaultModel: String?
         get() = when (this) {
             Anthropic -> ClaudeModels.DEFAULT
             else -> null
         }
+
+    /** The model to select once the provider's list is known; null leaves the choice to the user. */
+    fun suggestModel(models: List<AiModel>): String? = when (this) {
+        Anthropic -> ClaudeModels.DEFAULT.takeIf { d -> models.any { it.id == d } } ?: models.firstOrNull()?.id
+        Gemini -> GeminiModels.suggest(models)
+        else -> models.singleOrNull()?.id
+    }
 
     companion object {
         /** Best guess from a key's prefix; null when the key doesn't reveal its provider. */

@@ -4,14 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -21,7 +19,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -73,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,20 +91,46 @@ import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Animated 0..1 press state: quick in, smooth out, no overshoot. */
+/**
+ * Press state for glass, 0 at rest and 1 while held. It swells in quickly when touched and settles
+ * back with a soft wobble (more of both at higher smoothness), so the value briefly leaves 0..1.
+ * A tap too quick to see still gets a full swell before it settles.
+ */
 @Composable
 fun rememberPressProgress(interaction: InteractionSource): State<Float> {
-    val pressed by interaction.collectIsPressedAsState()
-    return animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = if (pressed) Motion.press() else spring(dampingRatio = 1f, stiffness = 600f),
-        label = "press",
-    )
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(interaction) {
+        var animation: Job? = null
+        interaction.interactions.collect { event ->
+            when (event) {
+                is PressInteraction.Press -> {
+                    animation?.cancel()
+                    animation = launch { progress.animateTo(1f, Motion.press()) }
+                }
+                is PressInteraction.Release, is PressInteraction.Cancel -> {
+                    animation?.cancel()
+                    animation = launch {
+                        if (progress.value < 0.75f) progress.animateTo(1f, Motion.tapSwell())
+                        progress.animateTo(0f, Motion.release())
+                    }
+                }
+            }
+        }
+    }
+    return progress.asState()
+}
+
+/** Scale for glass that swells under the finger by up to [amount] (scaled by the motion setting). */
+internal fun GraphicsLayerScope.swell(press: Float, amount: Float) {
+    val s = 1f + amount * Motion.liquidity * press
+    scaleX = s
+    scaleY = s
 }
 
 @Composable
@@ -131,11 +156,7 @@ fun GlassIconButton(
                     level = GlassLevel.Control,
                     tint = tint,
                     pressProgress = { press.value },
-                    layerBlock = {
-                        val s = 1f + 0.06f * press.value
-                        scaleX = s
-                        scaleY = s
-                    },
+                    layerBlock = { swell(press.value, 0.07f) },
                 )
                 .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -145,7 +166,7 @@ fun GlassIconButton(
         AnimatedVisibility(
             visible = badge > 0,
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
-            enter = scaleIn(Motion.enter()) + fadeIn(Motion.enter()),
+            enter = scaleIn(Motion.pop()) + fadeIn(Motion.enter(Motion.SHORT)),
             exit = scaleOut(Motion.exit()) + fadeOut(Motion.exit()),
         ) {
             Box(
@@ -179,19 +200,17 @@ fun GlassButton(
     val interaction = remember { MutableInteractionSource() }
     val press = rememberPressProgress(interaction)
     val content = if (accent) colors.onAccent else colors.textPrimary
+    val disabledAlpha = animateFloatAsState(if (enabled) 1f else 0.45f, Motion.enter(Motion.SHORT), label = "buttonEnabled")
     Row(
         modifier
+            .graphicsLayer { alpha = disabledAlpha.value }
             .height(height)
             .liquidGlass(
                 shape = Capsule(),
                 level = GlassLevel.Control,
                 tint = if (accent) colors.accent.copy(alpha = 0.82f) else Color.Unspecified,
                 pressProgress = { press.value },
-                layerBlock = {
-                    val s = 1f - 0.03f * press.value
-                    scaleX = s
-                    scaleY = s
-                },
+                layerBlock = { swell(press.value, 0.035f) },
             )
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp),
@@ -219,12 +238,12 @@ fun GlassChip(
     val press = rememberPressProgress(interaction)
     val tint by animateColorAsState(
         if (selected) colors.accent.copy(alpha = 0.85f) else colors.glassTint,
-        spring(stiffness = Spring.StiffnessMediumLow),
+        Motion.enter(Motion.SHORT),
         label = "chipTint",
     )
     val content by animateColorAsState(
         if (selected) colors.onAccent else colors.textPrimary,
-        spring(stiffness = Spring.StiffnessMediumLow),
+        Motion.enter(Motion.SHORT),
         label = "chipContent",
     )
     Row(
@@ -236,11 +255,7 @@ fun GlassChip(
                 tint = tint,
                 pressProgress = { press.value },
                 shadow = false,
-                layerBlock = {
-                    val s = 1f + 0.06f * press.value
-                    scaleX = s
-                    scaleY = s
-                },
+                layerBlock = { swell(press.value, 0.06f) },
             )
             .clickable(interaction, indication = null, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 15.dp),
@@ -314,7 +329,7 @@ fun GlassSearchField(
         )
         AnimatedVisibility(
             visible = value.isNotEmpty(),
-            enter = scaleIn(Motion.enter(Motion.SHORT)) + fadeIn(Motion.enter(Motion.SHORT)),
+            enter = scaleIn(Motion.pop()) + fadeIn(Motion.enter(Motion.SHORT)),
             exit = scaleOut(Motion.exit()) + fadeOut(Motion.exit()),
         ) {
             Box(
@@ -341,8 +356,9 @@ fun GlassSearchField(
 data class TabItem(val label: String, val icon: ImageVector, val selectedIcon: ImageVector = icon)
 
 /**
- * Floating liquid glass tab bar. The selection is a glass lens that springs between tabs, stretches
- * with its velocity, and can be dragged across the bar; it swells while touched.
+ * Floating liquid glass tab bar. The selection springs between tabs, stretching with its speed;
+ * while it travels or is touched it becomes a refracting glass lens that swells, and it can be
+ * dragged across the bar.
  */
 @Composable
 fun GlassTabBar(
@@ -368,7 +384,16 @@ fun GlassTabBar(
     val highlighted by remember { derivedStateOf { position.value.roundToInt().coerceIn(0, items.lastIndex) } }
 
     LaunchedEffect(selectedIndex) {
-        if (!dragging) position.animateTo(selectedIndex.toFloat(), Motion.glide())
+        if (dragging || position.value == selectedIndex.toFloat()) return@LaunchedEffect
+        // On a tap the lens lifts off, glides over and settles back down (after a drag it is
+        // already lifted and just settles).
+        if (abs(press.value) < 0.05f) {
+            launch {
+                press.animateTo(0.65f, Motion.tapSwell())
+                press.animateTo(0f, Motion.release())
+            }
+        }
+        position.animateTo(selectedIndex.toFloat(), Motion.glide())
     }
     LaunchedEffect(highlighted) {
         if (dragging) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -377,7 +402,7 @@ fun GlassTabBar(
     fun release() {
         dragging = false
         val target = position.value.roundToInt().coerceIn(0, items.lastIndex)
-        scope.launch { press.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f)) }
+        scope.launch { press.animateTo(0f, Motion.release()) }
         scope.launch { position.animateTo(target.toFloat(), Motion.glide()) }
         if (target != selectedIndex) onSelect(target)
     }
@@ -386,7 +411,7 @@ fun GlassTabBar(
         Box(Modifier.matchParentSize().liquidGlass(Capsule(), GlassLevel.Bar))
         // At rest the selection is a flat tinted pill (no extra blur pass); while touched it becomes
         // a refracting glass lens that swells and can be dragged across the bar.
-        val lensActive by remember { derivedStateOf { dragging || press.value > 0.02f } }
+        val lensActive by remember { derivedStateOf { dragging || abs(press.value) > 0.02f || abs(position.velocity) > 0.05f } }
         val indicatorTint = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.28f)
         Box(
             Modifier
@@ -439,6 +464,13 @@ fun GlassTabBar(
                     Motion.enter(Motion.SHORT),
                     label = "tabTint",
                 )
+                val iconScale = remember { Animatable(1f) }
+                LaunchedEffect(active) {
+                    if (active) {
+                        iconScale.snapTo(0.86f)
+                        iconScale.animateTo(1f, Motion.pop())
+                    }
+                }
                 Column(
                     Modifier
                         .width(tabWidth)
@@ -455,7 +487,17 @@ fun GlassTabBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(if (active) item.selectedIcon else item.icon, null, tint = tint, modifier = Modifier.size(24.dp))
+                    Icon(
+                        if (active) item.selectedIcon else item.icon,
+                        null,
+                        tint = tint,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale.value
+                                scaleY = iconScale.value
+                            },
+                    )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         item.label,
@@ -469,12 +511,13 @@ fun GlassTabBar(
     }
 }
 
-/** Gentle stretch along the direction of travel, plus swell while pressed. */
-private fun androidx.compose.ui.graphics.GraphicsLayerScope.indicatorTransform(velocity: Float, press: Float) {
-    val stretch = (abs(velocity) * 0.035f).coerceAtMost(0.16f)
-    val s = 1f + 0.14f * press
+/** Stretch along the direction of travel (velocity in tabs per second), plus swell while pressed. */
+private fun GraphicsLayerScope.indicatorTransform(velocity: Float, press: Float) {
+    val liquidity = Motion.liquidity
+    val stretch = (abs(velocity) * 0.04f * liquidity).coerceAtMost(0.12f + 0.1f * liquidity)
+    val s = 1f + 0.12f * liquidity * press
     scaleX = s * (1f + stretch)
-    scaleY = s * (1f - stretch * 0.35f)
+    scaleY = s * (1f - stretch * 0.3f)
 }
 
 /**
@@ -502,7 +545,7 @@ fun GlassSheet(
             rendered = true
             hidden.animateTo(0f, Motion.panel())
         } else {
-            hidden.animateTo(1f, tween(Motion.MEDIUM - 60, easing = Motion.EmphasizedAccelerate))
+            hidden.animateTo(1f, Motion.exit(Motion.MEDIUM - 40))
             rendered = false
         }
     }
@@ -513,7 +556,7 @@ fun GlassSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f - hidden.value }
+                .graphicsLayer { alpha = (1f - hidden.value).coerceIn(0f, 1f) }
                 .background(colors.scrim)
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         )
@@ -547,8 +590,9 @@ fun GlassSheet(
                             onDragStopped = { velocity ->
                                 if (hidden.value > 0.25f || velocity > 1400f) {
                                     onDismiss()
-                                } else {
-                                    hidden.animateTo(0f, Motion.panel())
+                                } else if (sheetHeight > 0) {
+                                    // Carry the fling into the spring so the sheet doesn't stop dead.
+                                    hidden.animateTo(0f, Motion.panel(), initialVelocity = velocity / sheetHeight)
                                 }
                             },
                         ),
@@ -617,8 +661,9 @@ fun ToastHost(modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = toast != null,
         modifier = modifier,
-        enter = fadeIn(Motion.enter(Motion.SHORT)) + scaleIn(Motion.enter(), initialScale = 0.92f),
-        exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.95f),
+        enter = fadeIn(Motion.enter(Motion.SHORT)) + scaleIn(Motion.pop(), initialScale = 0.8f) +
+            slideInVertically(Motion.offset) { it / 2 },
+        exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.9f),
     ) {
         val shown = last ?: return@AnimatedVisibility
         val colors = Shard.colors
@@ -665,7 +710,7 @@ fun ToastHost(modifier: Modifier = Modifier) {
 // In-content controls (cheap glass, safe inside the recorded layer)
 // ---------------------------------------------------------------------------------------------
 
-/** Segmented control with a springy sliding pill. */
+/** Segmented control with a liquid sliding pill. */
 @Composable
 fun GlassSegmented(
     options: List<String>,
@@ -676,7 +721,10 @@ fun GlassSegmented(
 ) {
     val colors = Shard.colors
     val haptics = LocalHapticFeedback.current
-    val position by animateFloatAsState(selectedIndex.toFloat(), Motion.glide(), label = "segment")
+    val indicator = remember { LiquidIndicator() }
+    LaunchedEffect(selectedIndex) {
+        indicator.moveTo(selectedIndex.toFloat(), selectedIndex + 1f)
+    }
     BoxWithConstraints(
         modifier
             .height(height)
@@ -686,8 +734,7 @@ fun GlassSegmented(
         val segmentWidth = maxWidth / options.size
         Box(
             Modifier
-                .offset { IntOffset((segmentWidth.toPx() * position).roundToInt(), 0) }
-                .width(segmentWidth)
+                .liquidPill(indicator) { segmentWidth.toPx() }
                 .fillMaxHeight()
                 .shadow(if (colors.isDark) 0.dp else 3.dp, Capsule())
                 .background(
@@ -733,9 +780,11 @@ fun GlassSegmented(
 fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val colors = Shard.colors
     val haptics = LocalHapticFeedback.current
-    val progress by animateFloatAsState(if (checked) 1f else 0f, Motion.glide(), label = "switch")
+    val progress = remember { Animatable(if (checked) 1f else 0f) }
+    LaunchedEffect(checked) { progress.animateTo(if (checked) 1f else 0f, Motion.glide()) }
     val track by animateColorAsState(
         if (checked) colors.accent else colors.textTertiary.copy(alpha = 0.35f),
+        Motion.enter(Motion.SHORT),
         label = "switchTrack",
     )
     Box(
@@ -751,8 +800,14 @@ fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: 
     ) {
         Box(
             Modifier
-                .offset { IntOffset((20.dp.toPx() * progress).roundToInt(), 0) }
+                .offset { IntOffset((20.dp.toPx() * progress.value).roundToInt(), 0) }
                 .size(26.dp)
+                .graphicsLayer {
+                    // The thumb stretches like a drop of liquid while it moves.
+                    val stretch = (abs(progress.velocity) * 0.035f * Motion.liquidity).coerceAtMost(0.35f)
+                    scaleX = 1f + stretch
+                    scaleY = 1f - stretch * 0.25f
+                }
                 .shadow(3.dp, CircleShape)
                 .background(Color.White, CircleShape),
         )

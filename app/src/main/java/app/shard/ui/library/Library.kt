@@ -216,7 +216,7 @@ fun LibraryContent(
                     // Removing an item slides the rest up; that's the one place movement helps.
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
-                        .animateItem(fadeInSpec = Motion.enter(), placementSpec = Motion.glide(), fadeOutSpec = Motion.exit()),
+                        .animateItem(fadeInSpec = Motion.enter(), placementSpec = Motion.offset, fadeOutSpec = Motion.exit()),
                     trailing = {
                         IconButton(
                             onClick = {

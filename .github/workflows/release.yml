@@ -105,7 +105,8 @@ jobs:
             - Project pages with descriptions, versions, changelogs, dependencies and galleries
             - One-tap downloads to Downloads/Shard
             - Library with saved projects, plus Modrinth follows when signed in
-            - Shard AI: bring any AI API key (Claude, OpenAI, Gemini, OpenRouter and more)
+            - Shard AI: bring any AI API key (Claude, Google Gemini, OpenAI, OpenRouter and more)
             - Liquid glass UI with Light, Dark and AMOLED themes
+            - Adjustable animation smoothness, from Snappy to Fluid
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

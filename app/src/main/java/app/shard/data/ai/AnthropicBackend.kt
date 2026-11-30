@@ -3,6 +3,7 @@ package app.shard.data.ai
 import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.core.JsonValue
+import com.anthropic.core.http.StreamResponse
 import com.anthropic.errors.AnthropicIoException
 import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.errors.NotFoundException
@@ -13,17 +14,14 @@ import com.anthropic.helpers.BetaMessageAccumulator
 import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaMessageParam
 import com.anthropic.models.beta.messages.BetaOutputConfig
+import com.anthropic.models.beta.messages.BetaRawMessageStreamEvent
 import com.anthropic.models.beta.messages.BetaStopReason
 import com.anthropic.models.beta.messages.BetaThinkingConfigAdaptive
 import com.anthropic.models.beta.messages.BetaTool
 import com.anthropic.models.beta.messages.BetaToolResultBlockParam
 import com.anthropic.models.beta.messages.MessageCreateParams
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
+import java.util.concurrent.atomic.AtomicReference
 
 /** Claude via the official Anthropic Java SDK (beta Messages API, streamed). */
 class AnthropicBackend(
@@ -109,44 +107,42 @@ class AnthropicBackend(
             .build()
     }
 
-    override suspend fun step(onText: (String) -> Unit): StepResult = withContext(Dispatchers.IO) {
-        val accumulator = BetaMessageAccumulator.create()
-        try {
-            client.beta().messages().createStreaming(buildParams()).use { stream ->
-                // Closing the stream is the only way to interrupt a blocking read.
-                val closeOnCancel = coroutineContext[Job]?.invokeOnCompletion { runCatching { stream.close() } }
-                try {
-                    val events = stream.stream().iterator()
-                    while (events.hasNext()) {
-                        coroutineContext.ensureActive()
+    override suspend fun step(onText: (String) -> Unit): StepResult {
+        val params = buildParams()
+        val stream = AtomicReference<StreamResponse<BetaRawMessageStreamEvent>?>(null)
+        val message = try {
+            // Closing the stream is the only way to interrupt a blocking read, so Stop closes it.
+            blockingIo(onCancel = { stream.get()?.close() }) { isCancelled ->
+                val accumulator = BetaMessageAccumulator.create()
+                client.beta().messages().createStreaming(params).use { response ->
+                    stream.set(response)
+                    if (isCancelled()) return@blockingIo null
+                    val events = response.stream().iterator()
+                    while (events.hasNext() && !isCancelled()) {
                         val event = events.next()
                         accumulator.accumulate(event)
                         event.contentBlockDelta().ifPresent { delta ->
-                            delta.delta().text().ifPresent { onText(it.text()) }
+                            delta.delta().text().ifPresent { if (!isCancelled()) onText(it.text()) }
                         }
                     }
-                } finally {
-                    closeOnCancel?.dispose()
                 }
+                if (isCancelled()) null else accumulator.message()
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            coroutineContext.ensureActive()
+        } catch (e: Throwable) {
             throw e.toAiException()
-        }
+        } ?: throw CancellationException("Stopped")
 
-        val message = accumulator.message()
         // Thinking blocks are kept unchanged; the API needs them on the next request.
         history += message.toParam()
 
-        val stop = message.stopReason().orElse(null)
-        when (stop) {
+        when (message.stopReason().orElse(null)) {
             BetaStopReason.REFUSAL -> {
                 val explanation = message.stopDetails().flatMap { it.explanation() }.orElse(null)
-                return@withContext StepResult(StopKind.Refusal, emptyList(), explanation ?: "Claude declined to answer this request.")
+                return StepResult(StopKind.Refusal, emptyList(), explanation ?: "Claude declined to answer this request.")
             }
-            BetaStopReason.MAX_TOKENS -> return@withContext StepResult(StopKind.MaxTokens, emptyList())
+            BetaStopReason.MAX_TOKENS -> return StepResult(StopKind.MaxTokens, emptyList())
             else -> Unit
         }
         val calls = message.content().mapNotNull { block ->
@@ -156,19 +152,24 @@ class AnthropicBackend(
                 ToolCall(id = use.id(), name = use.name(), argumentsJson = input)
             }
         }
-        if (stop == BetaStopReason.TOOL_USE && calls.isNotEmpty()) StepResult(StopKind.ToolUse, calls)
-        else StepResult(StopKind.EndTurn, emptyList())
-    }
-
-    override suspend fun listModels(): List<AiModel> = withContext(Dispatchers.IO) {
-        try {
-            client.models().list().autoPager().asSequence().take(100).map { AiModel(it.id(), it.displayName()) }.toList()
-        } catch (e: Exception) {
-            throw e.toAiException()
+        return if (message.stopReason().orElse(null) == BetaStopReason.TOOL_USE && calls.isNotEmpty()) {
+            StepResult(StopKind.ToolUse, calls)
+        } else {
+            StepResult(StopKind.EndTurn, emptyList())
         }
     }
 
-    override fun close() = client.close()
+    override suspend fun listModels(): List<AiModel> = try {
+        blockingIo {
+            client.models().list().autoPager().asSequence().take(100).map { AiModel(it.id(), it.displayName()) }.toList()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        throw e.toAiException()
+    }
+
+    override fun close() = closeInBackground { client.close() }
 
     private fun Throwable.toAiException(): AiException = when (this) {
         is AiException -> this
@@ -178,7 +179,7 @@ class AnthropicBackend(
         is RateLimitException -> AiException("Rate limited by Anthropic. Wait a moment and try again.", this)
         is AnthropicServiceException -> AiException("Anthropic returned an error (${statusCode()}). ${message ?: ""}".trim(), this)
         is AnthropicIoException -> AiException("Couldn't reach Anthropic. Check your connection.", this)
-        else -> AiException(message ?: "Something went wrong talking to Anthropic.", this)
+        else -> AiException("Something went wrong talking to Anthropic: ${message ?: this::class.java.simpleName}", this)
     }
 
     private companion object {

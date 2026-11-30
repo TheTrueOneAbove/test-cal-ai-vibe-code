@@ -80,11 +80,12 @@ fun ShardNavHost(
     NavHost(
         navController = nav,
         startDestination = MainRoute,
-        // Shared-axis motion: a short slide with a fade, eased, no scaling of whole screens.
-        enterTransition = { slideInHorizontally(Motion.screenSlide) { it / 8 } + fadeIn(Motion.enter(delay = 40)) },
-        exitTransition = { slideOutHorizontally(Motion.screenSlide) { -it / 12 } + fadeOut(Motion.exit(Motion.SHORT)) },
-        popEnterTransition = { slideInHorizontally(Motion.screenSlide) { -it / 12 } + fadeIn(Motion.enter(delay = 40)) },
-        popExitTransition = { slideOutHorizontally(Motion.screenSlide) { it / 8 } + fadeOut(Motion.exit(Motion.SHORT)) },
+        // Shared-axis motion: a spring slide with a fade (springs keep a swipe's momentum and never
+        // stop abruptly); no scaling of whole screens, which would be costly with live glass.
+        enterTransition = { slideInHorizontally(Motion.screenSlide) { it / 6 } + fadeIn(Motion.enter(delay = 30)) },
+        exitTransition = { slideOutHorizontally(Motion.screenSlide) { -it / 10 } + fadeOut(Motion.exit(Motion.SHORT)) },
+        popEnterTransition = { slideInHorizontally(Motion.screenSlide) { -it / 10 } + fadeIn(Motion.enter(delay = 30)) },
+        popExitTransition = { slideOutHorizontally(Motion.screenSlide) { it / 6 } + fadeOut(Motion.exit(Motion.SHORT)) },
     ) {
         composable<MainRoute> {
             MainScreen(
@@ -122,8 +123,8 @@ fun ShardNavHost(
             )
         }
         composable<AiRoute>(
-            enterTransition = { slideInVertically(Motion.screenSlide) { it / 10 } + fadeIn(Motion.enter(delay = 40)) },
-            popExitTransition = { slideOutVertically(Motion.screenSlide) { it / 10 } + fadeOut(Motion.exit(Motion.SHORT)) },
+            enterTransition = { slideInVertically(Motion.screenSlide) { it / 8 } + fadeIn(Motion.enter(delay = 30)) },
+            popExitTransition = { slideOutVertically(Motion.screenSlide) { it / 8 } + fadeOut(Motion.exit(Motion.SHORT)) },
         ) {
             AiScreen(
                 viewModel = ai,
