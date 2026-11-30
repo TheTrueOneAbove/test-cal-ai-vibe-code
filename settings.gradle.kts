@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Cal AI"
+rootProject.name = "Shard"
 
 include(":app")
