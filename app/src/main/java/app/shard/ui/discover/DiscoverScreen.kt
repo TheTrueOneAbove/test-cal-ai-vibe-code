@@ -1,14 +1,23 @@
 package app.shard.ui.discover
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,12 +28,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -37,29 +51,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.shard.data.ProjectPreview
 import app.shard.data.ProjectType
 import app.shard.data.SortIndex
-import app.shard.data.toPreview
+import app.shard.data.Source
 import app.shard.ui.components.EmptyState
 import app.shard.ui.components.ErrorState
 import app.shard.ui.components.InlineRetry
 import app.shard.ui.components.ProjectCard
 import app.shard.ui.components.ProjectCardSkeleton
 import app.shard.ui.components.icon
-import app.shard.ui.glass.GlassChip
 import app.shard.ui.glass.GlassIconButton
+import app.shard.ui.glass.GlassLevel
 import app.shard.ui.glass.GlassSearchField
-import app.shard.ui.navigation.SharedKeys
-import app.shard.ui.navigation.sharedElement
+import app.shard.ui.glass.liquidGlass
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
+import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import java.text.NumberFormat
@@ -74,6 +94,7 @@ fun DiscoverContent(
     bottomPadding: Dp,
     showBanners: Boolean,
     onOpenProject: (ProjectPreview) -> Unit,
+    onConnectCurseForge: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = Shard.colors
@@ -113,41 +134,42 @@ fun DiscoverContent(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "summary", contentType = "summary") {
-                ResultSummary(
-                    total = state.totalHits,
-                    type = state.filters.type,
-                    sort = state.filters.sort,
-                    visible = state.items.isNotEmpty(),
-                )
+                ResultSummary(state.totalHits, state.filters.type, state.filters.sort, state.filters.source, visible = state.items.isNotEmpty())
             }
             when {
+                state.needsCurseForgeKey -> item(key = "connect-cf") {
+                    EmptyState(
+                        icon = Icons.Rounded.Key,
+                        title = "Connect CurseForge",
+                        message = "CurseForge only allows apps to browse with an API key. Add yours once and Shard keeps it encrypted on this device.",
+                        actionLabel = "Add API key",
+                        onAction = onConnectCurseForge,
+                        modifier = Modifier.animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = null),
+                    )
+                }
                 state.items.isEmpty() && state.loading -> {
                     items(4, key = { "skeleton-$it" }, contentType = { "skeleton" }) { i ->
                         ProjectCardSkeleton(showBanner = showBanners && i % 2 == 0)
                     }
                 }
                 state.items.isEmpty() && state.error != null -> item(key = "error") {
-                    ErrorState(state.error ?: "", onRetry = viewModel::retry, modifier = Modifier.animateItem())
+                    ErrorState(state.error ?: "", onRetry = viewModel::retry)
                 }
                 state.items.isEmpty() -> item(key = "empty") {
                     EmptyState(
                         icon = Icons.Rounded.SearchOff,
                         title = "No results",
                         message = "Try a different search or remove some filters.",
-                        modifier = Modifier.animateItem(),
                     )
                 }
                 else -> {
-                    items(state.items, key = { it.projectId }, contentType = { "project" }) { hit ->
-                        val preview = remember(hit) { hit.toPreview() }
+                    items(state.items, key = { it.key }, contentType = { "project" }) { preview ->
                         ProjectCard(
                             preview = preview,
                             onClick = { onOpenProject(preview) },
-                            categories = hit.displayCategories,
-                            updated = hit.dateModified,
                             showBanner = showBanners,
-                            iconModifier = Modifier.sharedElement(SharedKeys.icon(hit.projectId)),
-                            modifier = Modifier.animateItem(),
+                            // New results fade in; nothing slides around.
+                            modifier = Modifier.animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = null),
                         )
                     }
                     item(key = "footer", contentType = "footer") {
@@ -174,13 +196,13 @@ fun DiscoverContent(
 }
 
 @Composable
-private fun ResultSummary(total: Int, type: ProjectType, sort: SortIndex, visible: Boolean) {
+private fun ResultSummary(total: Int, type: ProjectType, sort: SortIndex, source: Source, visible: Boolean) {
     val colors = Shard.colors
     Box(Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 6.dp)) {
-        AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = visible, enter = fadeIn(Motion.enter()), exit = fadeOut(Motion.exit())) {
             val count = remember(total) { NumberFormat.getIntegerInstance().format(total) }
             Text(
-                "$count ${type.label.lowercase()} · ${sort.label}",
+                "$count ${type.label.lowercase()} on ${source.label} · ${sort.label}",
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.textTertiary,
             )
@@ -189,8 +211,8 @@ private fun ResultSummary(total: Int, type: ProjectType, sort: SortIndex, visibl
 }
 
 /**
- * Floating glass header: search field, filter button and project-type chips. The chip row tucks
- * away as you scroll down ([collapse] 0..1) and returns when scrolling up.
+ * Floating glass header: search (with the platform switch), filters, and one glass bar holding
+ * every project type. The type bar tucks away as you scroll down ([collapse] 0..1).
  */
 @Composable
 fun DiscoverHeader(
@@ -203,6 +225,7 @@ fun DiscoverHeader(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier
             .fillMaxWidth()
@@ -218,6 +241,12 @@ fun DiscoverHeader(
                 loading = state.loading && !state.refreshing && state.items.isNotEmpty(),
                 onSearch = { focus.clearFocus() },
                 modifier = Modifier.weight(1f),
+                leading = {
+                    SourceToggle(state.filters.source) {
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        viewModel.selectSource(if (state.filters.source == Source.Modrinth) Source.CurseForge else Source.Modrinth)
+                    }
+                },
             )
             Spacer(Modifier.width(10.dp))
             GlassIconButton(
@@ -232,26 +261,107 @@ fun DiscoverHeader(
             )
         }
         Spacer(Modifier.height(10.dp))
-        LazyRow(
+        TypeBar(
+            selected = state.filters.type,
+            onSelect = {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                viewModel.selectType(it)
+            },
             modifier = Modifier
-                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
                 .graphicsLayer {
                     val c = collapse()
-                    translationY = -c * size.height * 0.6f
+                    translationY = -c * size.height * 0.5f
                     alpha = 1f - c
                 },
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Compact platform switch inside the search field. */
+@Composable
+private fun SourceToggle(source: Source, onToggle: () -> Unit) {
+    val colors = Shard.colors
+    Row(
+        Modifier
+            .height(38.dp)
+            .clip(Capsule())
+            .background(colors.accent.copy(alpha = if (colors.isDark) 0.2f else 0.24f))
+            .clickable(role = Role.Switch, onClickLabel = "Switch platform", onClick = onToggle)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedContent(
+            targetState = source,
+            transitionSpec = {
+                (fadeIn(Motion.enter(Motion.SHORT)) + slideInVertically(Motion.enter(Motion.SHORT)) { it / 2 }) togetherWith
+                    (fadeOut(Motion.exit(100)) + slideOutVertically(Motion.exit(100)) { -it / 2 })
+            },
+            label = "source",
+        ) { s ->
+            Text(
+                if (s == Source.Modrinth) "Modrinth" else "CurseForge",
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.accentContent,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(2.dp))
+        Icon(Icons.Rounded.SwapHoriz, null, tint = colors.accentContent, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** One glass capsule with every project type; the selection is a tinted pill (no extra glass). */
+@Composable
+private fun TypeBar(selected: ProjectType, onSelect: (ProjectType) -> Unit, modifier: Modifier = Modifier) {
+    val colors = Shard.colors
+    val listState = rememberLazyListState()
+    LaunchedEffect(selected) {
+        val index = ProjectType.entries.indexOf(selected)
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val fullyVisible = visible.any { it.index == index && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset }
+        if (!fullyVisible) listState.animateScrollToItem((index - 1).coerceAtLeast(0))
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .liquidGlass(Capsule(), GlassLevel.Bar),
+    ) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(ProjectType.entries, key = { it.name }) { type ->
-                GlassChip(
-                    label = type.label,
-                    selected = state.filters.type == type,
-                    onClick = { viewModel.selectType(type) },
-                    icon = type.icon,
+            itemsIndexed(ProjectType.entries, key = { _, t -> t.name }) { _, type ->
+                val isSelected = type == selected
+                val fill by animateColorAsState(
+                    if (isSelected) colors.accent.copy(alpha = 0.88f) else Color.Transparent,
+                    Motion.enter(Motion.SHORT),
+                    label = "typeFill",
                 )
+                val content by animateColorAsState(
+                    if (isSelected) colors.onAccent else colors.textPrimary,
+                    Motion.enter(Motion.SHORT),
+                    label = "typeContent",
+                )
+                Row(
+                    Modifier
+                        .padding(vertical = 4.dp)
+                        .fillMaxHeight()
+                        .clip(Capsule())
+                        .background(fill)
+                        .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(type) }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(type.icon, null, tint = content, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(type.label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
     }
 }

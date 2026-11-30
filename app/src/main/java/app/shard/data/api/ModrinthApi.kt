@@ -1,10 +1,17 @@
 package app.shard.data.api
 
+import retrofit2.Response
+import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
-/** Read-only subset of the public Modrinth v2 API. No authentication is needed. */
+/**
+ * Subset of the Modrinth v2 API. Browsing needs no authentication; the account endpoints need a
+ * personal access token, which [app.shard.AppContainer] attaches when the user has signed in.
+ */
 interface ModrinthApi {
 
     @GET("search")
@@ -33,6 +40,19 @@ interface ModrinthApi {
 
     @GET("project/{id}/members")
     suspend fun members(@Path("id") idOrSlug: String): List<TeamMember>
+
+    /** The signed-in user. [token] is passed explicitly so a token can be checked before it is saved. */
+    @GET("user")
+    suspend fun currentUser(@Header("Authorization") token: String): ModrinthUser
+
+    @GET("user/{id}/follows")
+    suspend fun follows(@Path("id") userId: String): List<Project>
+
+    @POST("project/{id}/follow")
+    suspend fun follow(@Path("id") projectId: String): Response<Unit>
+
+    @DELETE("project/{id}/follow")
+    suspend fun unfollow(@Path("id") projectId: String): Response<Unit>
 
     @GET("tag/category")
     suspend fun categories(): List<CategoryTag>

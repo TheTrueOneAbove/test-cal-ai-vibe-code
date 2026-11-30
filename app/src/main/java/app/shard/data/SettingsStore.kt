@@ -12,7 +12,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-enum class ThemeMode(val label: String) { System("System"), Light("Light"), Dark("Dark") }
+enum class ThemeMode(val label: String) {
+    System("System"),
+    Light("Light"),
+    Dark("Dark"),
+    /** True black backgrounds for OLED screens. */
+    Amoled("AMOLED"),
+}
 
 enum class GlassStyle(val label: String, val description: String) {
     Liquid("Liquid", "Blur, refraction and specular highlights"),

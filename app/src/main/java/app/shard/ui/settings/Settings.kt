@@ -26,12 +26,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,16 +49,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.shard.BuildConfig
 import app.shard.data.Accent
 import app.shard.data.AppSettings
 import app.shard.data.GlassStyle
+import app.shard.data.ModrinthAccount
 import app.shard.data.ThemeMode
 import app.shard.data.api.ModrinthApi
 import app.shard.ui.components.SectionLabel
@@ -64,6 +72,7 @@ import app.shard.ui.glass.LocalGlassBackdrop
 import app.shard.ui.glass.glassCard
 import app.shard.ui.glass.glassEnabled
 import app.shard.ui.glass.liquidGlass
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -79,6 +88,12 @@ fun SettingsContent(
     onAccent: (Accent) -> Unit,
     onGlass: (GlassStyle) -> Unit,
     onShowBanners: (Boolean) -> Unit,
+    modrinthAccount: ModrinthAccount?,
+    curseForgeConnected: Boolean,
+    aiSummary: String?,
+    onOpenModrinth: () -> Unit,
+    onOpenCurseForge: () -> Unit,
+    onOpenAi: () -> Unit,
 ) {
     val colors = Shard.colors
     val uri = LocalUriHandler.current
@@ -95,6 +110,31 @@ fun SettingsContent(
                 color = colors.textPrimary,
                 modifier = Modifier.statusBarsPadding().padding(start = 4.dp, top = 18.dp),
             )
+        }
+        item(key = "accounts") {
+            Group("Accounts") {
+                AccountRow(
+                    icon = Icons.Rounded.AccountCircle,
+                    title = "Modrinth",
+                    subtitle = modrinthAccount?.let { "Signed in as ${it.username}" } ?: "Sign in to follow projects",
+                    active = modrinthAccount != null,
+                    onClick = onOpenModrinth,
+                )
+                AccountRow(
+                    icon = Icons.Rounded.Key,
+                    title = "CurseForge",
+                    subtitle = if (curseForgeConnected) "Connected with an API key" else "Add an API key to browse CurseForge",
+                    active = curseForgeConnected,
+                    onClick = onOpenCurseForge,
+                )
+                AccountRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Shard AI",
+                    subtitle = aiSummary ?: "Use any AI provider's API key",
+                    active = aiSummary != null,
+                    onClick = onOpenAi,
+                )
+            }
         }
         item(key = "glass") {
             Group("Liquid glass") {
@@ -167,7 +207,7 @@ fun SettingsContent(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Shard is an unofficial client for the public Modrinth API and is not affiliated with or endorsed by Modrinth. Project data, images and files belong to their respective authors.",
+                    "Shard is an unofficial client for the public Modrinth and CurseForge APIs and is not affiliated with or endorsed by Modrinth or CurseForge. Project data, images and files belong to their respective authors.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textTertiary,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -193,10 +233,39 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun AccountRow(icon: ImageVector, title: String, subtitle: String, active: Boolean, onClick: () -> Unit) {
+    val colors = Shard.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedRectangle(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(RoundedRectangle(12.dp))
+                .background(if (active) colors.accent.copy(alpha = 0.22f) else colors.textPrimary.copy(alpha = 0.07f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (active) colors.accentContent else colors.textSecondary, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.textTertiary)
+    }
+}
+
+@Composable
 private fun AccentDot(accent: Accent, selected: Boolean, onClick: () -> Unit) {
     val colors = Shard.colors
     val haptics = LocalHapticFeedback.current
-    val ring by animateDpAsState(if (selected) 3.dp else 0.dp, spring(dampingRatio = 0.5f, stiffness = 500f), label = "ring")
+    val ring by animateDpAsState(if (selected) 3.dp else 0.dp, Motion.glide(), label = "ring")
     val color = Color(accent.argb)
     Box(
         Modifier

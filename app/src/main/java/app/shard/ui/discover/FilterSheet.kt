@@ -1,7 +1,6 @@
 package app.shard.ui.discover
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.shard.data.ProjectType
 import app.shard.data.SearchFilters
-import app.shard.data.SortIndex
+import app.shard.data.Source
 import app.shard.ui.components.InlineRetry
 import app.shard.ui.components.LiteChip
 import app.shard.ui.components.SectionLabel
@@ -37,6 +36,7 @@ import app.shard.ui.components.SkeletonBlock
 import app.shard.ui.components.icon
 import app.shard.ui.glass.GlassButton
 import app.shard.ui.glass.GlassSheet
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import app.shard.util.Format
 import com.kyant.shapes.Capsule
@@ -46,6 +46,8 @@ import com.kyant.shapes.Capsule
 fun FilterSheet(
     visible: Boolean,
     viewModel: DiscoverViewModel,
+    curseForgeConnected: Boolean,
+    onConnectCurseForge: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -56,12 +58,13 @@ fun FilterSheet(
     var draft by remember { mutableStateOf(state.filters) }
     var showAllVersions by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(visible) {
-        if (visible) {
-            draft = state.filters
-            viewModel.loadFilterOptions()
+        if (visible) draft = state.filters
+    }
+    LaunchedEffect(visible, draft.source, draft.type, curseForgeConnected) {
+        if (visible && (draft.source == Source.Modrinth || curseForgeConnected)) {
+            viewModel.loadFilterOptions(draft.source, draft.type)
         }
     }
-    val categories = remember(options, draft.type) { options.categoriesFor(draft.type) }
 
     GlassSheet(
         visible = visible,
@@ -72,14 +75,14 @@ fun FilterSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Filters", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                if (draft.activeCount > 0 || draft.sort != SortIndex.Relevance) {
+                if (draft.activeCount > 0 || draft.sort != draft.source.defaultSort) {
                     Text(
                         "Reset",
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.accentContent,
                         modifier = Modifier
                             .clip(Capsule())
-                            .clickable { draft = SearchFilters(type = draft.type) }
+                            .clickable { draft = SearchFilters(source = draft.source, type = draft.type) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
@@ -97,36 +100,49 @@ fun FilterSheet(
             )
         },
     ) {
-        Column(Modifier.padding(horizontal = 20.dp).animateContentSize(spring(stiffness = 500f))) {
+        Column(Modifier.padding(horizontal = 20.dp).animateContentSize(Motion.enter())) {
+            Section("Platform") {
+                Source.entries.forEach { source ->
+                    LiteChip(source.label, draft.source == source, onClick = { draft = draft.withSource(source) })
+                }
+            }
             Section("Project type") {
                 ProjectType.entries.forEach { type ->
                     LiteChip(type.label, draft.type == type, onClick = { draft = draft.withType(type) }, icon = type.icon)
                 }
             }
             Section("Sort by") {
-                SortIndex.entries.forEach { sort ->
+                draft.source.sorts.forEach { sort ->
                     LiteChip(sort.label, draft.sort == sort, onClick = { draft = draft.copy(sort = sort) })
                 }
             }
-            if (draft.type.loaders.isNotEmpty()) {
+            val loaders = draft.type.loadersFor(draft.source)
+            if (loaders.isNotEmpty()) {
                 Section("Loader") {
-                    draft.type.loaders.forEach { loader ->
+                    loaders.forEach { loader ->
                         LiteChip(Format.tag(loader), loader in draft.loaders, onClick = {
                             draft = draft.copy(loaders = draft.loaders.toggle(loader))
                         })
                     }
                 }
             }
+            val optionsMatch = options.source == draft.source && options.type == draft.type
             when {
-                options.loading -> {
+                draft.source == Source.CurseForge && !curseForgeConnected -> {
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        "Connect CurseForge to browse it and filter by version and category.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LiteChip("Add API key", selected = true, onClick = onConnectCurseForge)
+                }
+                !optionsMatch || options.loading -> {
                     Spacer(Modifier.height(18.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         repeat(10) { SkeletonBlock(Modifier.size(width = (60 + (it * 23) % 50).dp, height = 36.dp), corner = 18.dp) }
                     }
-                }
-                options.error != null -> {
-                    Spacer(Modifier.height(18.dp))
-                    InlineRetry(options.error ?: "", onRetry = { viewModel.loadFilterOptions(force = true) })
                 }
                 else -> {
                     if (options.gameVersions.isNotEmpty()) {
@@ -142,11 +158,15 @@ fun FilterSheet(
                             }
                         }
                     }
-                    categories.forEach { (header, names) ->
-                        Section(Format.tag(header)) {
-                            names.forEach { name ->
-                                LiteChip(Format.tag(name), name in draft.categories, onClick = {
-                                    draft = draft.copy(categories = draft.categories.toggle(name))
+                    if (options.error != null) {
+                        Spacer(Modifier.height(18.dp))
+                        InlineRetry(options.error ?: "", onRetry = { viewModel.loadFilterOptions(draft.source, draft.type, force = true) })
+                    }
+                    options.grouped.forEach { (group, items) ->
+                        Section(Format.tag(group)) {
+                            items.forEach { option ->
+                                LiteChip(option.label, option.id in draft.categories, onClick = {
+                                    draft = draft.copy(categories = draft.categories.toggle(option.id))
                                 })
                             }
                         }

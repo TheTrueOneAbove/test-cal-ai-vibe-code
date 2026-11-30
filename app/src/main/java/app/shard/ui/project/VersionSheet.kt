@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
@@ -33,8 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.shard.data.api.Version
-import app.shard.data.api.VersionFile
+import app.shard.data.DependencyType
+import app.shard.data.ProjectPreview
+import app.shard.data.ProjectVersion
+import app.shard.data.VersionFileInfo
 import app.shard.ui.components.LiteChip
 import app.shard.ui.components.ProjectIcon
 import app.shard.ui.components.SectionLabel
@@ -44,6 +47,7 @@ import app.shard.ui.components.TagPill
 import app.shard.ui.glass.GlassButton
 import app.shard.ui.glass.GlassSheet
 import app.shard.ui.glass.glassCard
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import app.shard.util.Format
 import app.shard.util.VersionComparator
@@ -53,9 +57,10 @@ import com.kyant.shapes.RoundedRectangle
 @Composable
 fun VersionSheet(
     detail: VersionDetail?,
+    downloadsBlocked: Boolean,
     onDismiss: () -> Unit,
-    onDownload: (Version, VersionFile) -> Unit,
-    onOpenProject: (slug: String) -> Unit,
+    onDownload: (ProjectVersion, VersionFileInfo) -> Unit,
+    onOpenProject: (ProjectPreview) -> Unit,
 ) {
     // Keep showing the last version while the sheet animates out.
     var last by remember { mutableStateOf(detail) }
@@ -69,12 +74,12 @@ fun VersionSheet(
         header = {
             if (shown != null) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VersionTypeBadge(shown.version.versionType, size = 44.dp)
+                    VersionTypeBadge(shown.version.type, size = 44.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(shown.version.name, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${shown.version.versionNumber} · ${Format.date(shown.version.datePublished)}",
+                            listOf(shown.version.versionNumber, Format.date(shown.version.datePublished)).filter { it.isNotBlank() }.joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textTertiary,
                             maxLines = 1,
@@ -87,10 +92,11 @@ fun VersionSheet(
         footer = {
             val file = shown?.version?.primaryFile
             if (shown != null && file != null) {
+                val external = downloadsBlocked || file.url == null
                 GlassButton(
-                    text = "Download · ${Format.fileSize(file.size)}",
+                    text = if (external) "Download on website" else "Download · ${Format.fileSize(file.size)}",
                     onClick = { onDownload(shown.version, file) },
-                    icon = Icons.Rounded.Download,
+                    icon = if (external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.Download,
                     accent = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -136,12 +142,17 @@ fun VersionSheet(
                         Column(Modifier.weight(1f)) {
                             Text(file.filename, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
-                                Format.fileSize(file.size) + if (file.primary) " · Primary" else "",
+                                Format.fileSize(file.size) + if (file.primary && version.files.size > 1) " · Primary" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.textTertiary,
                             )
                         }
-                        Icon(Icons.Rounded.Download, "Download ${file.filename}", tint = colors.accentContent, modifier = Modifier.size(22.dp))
+                        Icon(
+                            if (downloadsBlocked || file.url == null) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.Download,
+                            "Download ${file.filename}",
+                            tint = colors.accentContent,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
             }
@@ -156,7 +167,7 @@ fun VersionSheet(
                             Modifier
                                 .fillMaxWidth()
                                 .glassCard(colors, RoundedRectangle(18.dp))
-                                .then(if (project != null) Modifier.clickable { onOpenProject(project.slug) } else Modifier)
+                                .then(if (project != null) Modifier.clickable { onOpenProject(project) } else Modifier)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -164,18 +175,18 @@ fun VersionSheet(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    project?.title ?: info.dependency.fileName ?: "Unknown project",
+                                    project?.title ?: "Project ${info.dependency.projectId}",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = colors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    Format.tag(info.dependency.dependencyType),
+                                    info.dependency.type.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = when (info.dependency.dependencyType) {
-                                        "required" -> colors.accentContent
-                                        "incompatible" -> colors.danger
+                                    color = when (info.dependency.type) {
+                                        DependencyType.Required -> colors.accentContent
+                                        DependencyType.Incompatible -> colors.danger
                                         else -> colors.textTertiary
                                     },
                                 )
@@ -198,7 +209,7 @@ fun VersionSheet(
             ) {
                 AnimatedContent(
                     targetState = shown.changelog to shown.loading,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = { fadeIn(Motion.enter()) togetherWith fadeOut(Motion.exit()) },
                     label = "changelog",
                 ) { (changelog, loading) ->
                     when {
@@ -213,4 +224,3 @@ fun VersionSheet(
         }
     }
 }
-

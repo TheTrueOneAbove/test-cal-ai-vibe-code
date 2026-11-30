@@ -204,10 +204,12 @@ fun Wallpaper(modifier: Modifier = Modifier, tint: Color? = null) {
 }
 
 private fun DrawScope.blob(color: Color, center: Offset, radius: Float, alpha: Float) {
+    if (color.alpha == 0f) return
+    val a = color.alpha * alpha
     drawCircle(
         brush = Brush.radialGradient(
-            0f to color.copy(alpha = alpha),
-            0.45f to color.copy(alpha = alpha * 0.45f),
+            0f to color.copy(alpha = a),
+            0.45f to color.copy(alpha = a * 0.45f),
             1f to Color.Transparent,
             center = center,
             radius = radius,

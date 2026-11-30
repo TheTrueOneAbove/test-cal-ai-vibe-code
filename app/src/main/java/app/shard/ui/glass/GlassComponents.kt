@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
@@ -96,13 +97,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Animated 0..1 press state: snaps in quickly, wobbles back out like a jelly. */
+/** Animated 0..1 press state: quick in, smooth out, no overshoot. */
 @Composable
 fun rememberPressProgress(interaction: InteractionSource): State<Float> {
     val pressed by interaction.collectIsPressedAsState()
     return animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
-        animationSpec = if (pressed) spring(stiffness = 900f) else spring(dampingRatio = 0.5f, stiffness = 300f),
+        animationSpec = if (pressed) Motion.press() else spring(dampingRatio = 1f, stiffness = 600f),
         label = "press",
     )
 }
@@ -131,7 +132,7 @@ fun GlassIconButton(
                     tint = tint,
                     pressProgress = { press.value },
                     layerBlock = {
-                        val s = 1f + 0.10f * press.value
+                        val s = 1f + 0.06f * press.value
                         scaleX = s
                         scaleY = s
                     },
@@ -144,8 +145,8 @@ fun GlassIconButton(
         AnimatedVisibility(
             visible = badge > 0,
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp),
-            enter = scaleIn(spring(dampingRatio = 0.45f)) + fadeIn(),
-            exit = scaleOut() + fadeOut(),
+            enter = scaleIn(Motion.enter()) + fadeIn(Motion.enter()),
+            exit = scaleOut(Motion.exit()) + fadeOut(Motion.exit()),
         ) {
             Box(
                 Modifier
@@ -187,7 +188,7 @@ fun GlassButton(
                 tint = if (accent) colors.accent.copy(alpha = 0.82f) else Color.Unspecified,
                 pressProgress = { press.value },
                 layerBlock = {
-                    val s = 1f + 0.04f * press.value
+                    val s = 1f - 0.03f * press.value
                     scaleX = s
                     scaleY = s
                 },
@@ -266,15 +267,20 @@ fun GlassSearchField(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     onSearch: () -> Unit = {},
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val colors = Shard.colors
     Row(
         modifier
             .height(50.dp)
             .liquidGlass(Capsule(), GlassLevel.Bar)
-            .padding(start = 16.dp, end = 6.dp),
+            .padding(start = if (leading != null) 6.dp else 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(8.dp))
+        }
         Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
             if (loading) {
                 CircularProgressIndicator(
@@ -308,8 +314,8 @@ fun GlassSearchField(
         )
         AnimatedVisibility(
             visible = value.isNotEmpty(),
-            enter = scaleIn(spring(dampingRatio = 0.5f)) + fadeIn(),
-            exit = scaleOut() + fadeOut(),
+            enter = scaleIn(Motion.enter(Motion.SHORT)) + fadeIn(Motion.enter(Motion.SHORT)),
+            exit = scaleOut(Motion.exit()) + fadeOut(Motion.exit()),
         ) {
             Box(
                 Modifier
@@ -350,7 +356,7 @@ fun GlassTabBar(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val tabWidth = 84.dp
+    val tabWidth = 78.dp
     val barHeight = 64.dp
     val inset = 4.dp
     val tabWidthPx = with(density) { tabWidth.toPx() }
@@ -362,45 +368,45 @@ fun GlassTabBar(
     val highlighted by remember { derivedStateOf { position.value.roundToInt().coerceIn(0, items.lastIndex) } }
 
     LaunchedEffect(selectedIndex) {
-        if (!dragging) position.animateTo(selectedIndex.toFloat(), spring(dampingRatio = 0.7f, stiffness = 380f))
+        if (!dragging) position.animateTo(selectedIndex.toFloat(), Motion.glide())
     }
     LaunchedEffect(highlighted) {
         if (dragging) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
 
-    fun pulse() {
-        scope.launch {
-            press.animateTo(1f, tween(90))
-            press.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = 260f))
-        }
-    }
-
     fun release() {
         dragging = false
         val target = position.value.roundToInt().coerceIn(0, items.lastIndex)
-        scope.launch { press.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 280f)) }
-        scope.launch { position.animateTo(target.toFloat(), spring(dampingRatio = 0.7f, stiffness = 380f)) }
+        scope.launch { press.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f)) }
+        scope.launch { position.animateTo(target.toFloat(), Motion.glide()) }
         if (target != selectedIndex) onSelect(target)
     }
 
     Box(modifier.height(barHeight).width(tabWidth * items.size + inset * 2)) {
         Box(Modifier.matchParentSize().liquidGlass(Capsule(), GlassLevel.Bar))
+        // At rest the selection is a flat tinted pill (no extra blur pass); while touched it becomes
+        // a refracting glass lens that swells and can be dragged across the bar.
+        val lensActive by remember { derivedStateOf { dragging || press.value > 0.02f } }
+        val indicatorTint = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.28f)
         Box(
             Modifier
                 .offset { IntOffset((position.value * tabWidthPx).roundToInt(), 0) }
                 .padding(inset)
                 .size(tabWidth, barHeight - inset * 2)
-                .liquidGlass(
-                    shape = Capsule(),
-                    level = GlassLevel.Control,
-                    tint = colors.accent.copy(alpha = if (colors.isDark) 0.20f else 0.26f),
-                    pressProgress = { press.value },
-                    shadow = false,
-                    layerBlock = {
-                        val stretch = (abs(position.velocity) * 0.05f).coerceAtMost(0.3f)
-                        val s = 1f + 0.16f * press.value
-                        scaleX = s * (1f + stretch)
-                        scaleY = s * (1f - stretch * 0.4f)
+                .then(
+                    if (lensActive) {
+                        Modifier.liquidGlass(
+                            shape = Capsule(),
+                            level = GlassLevel.Control,
+                            tint = indicatorTint,
+                            pressProgress = { press.value },
+                            shadow = false,
+                            layerBlock = { indicatorTransform(position.velocity, press.value) },
+                        )
+                    } else {
+                        Modifier
+                            .graphicsLayer { indicatorTransform(position.velocity, press.value) }
+                            .background(indicatorTint, Capsule())
                     },
                 ),
         )
@@ -412,9 +418,9 @@ fun GlassTabBar(
                     detectHorizontalDragGestures(
                         onDragStart = { start ->
                             dragging = true
-                            scope.launch { press.animateTo(1f, spring(stiffness = 700f)) }
+                            scope.launch { press.animateTo(1f, Motion.press()) }
                             scope.launch {
-                                position.animateTo((start.x / tabWidthPx - 0.5f).coerceIn(0f, last), spring(stiffness = 900f))
+                                position.animateTo((start.x / tabWidthPx - 0.5f).coerceIn(0f, last), Motion.press())
                             }
                         },
                         onHorizontalDrag = { change, delta ->
@@ -430,7 +436,7 @@ fun GlassTabBar(
                 val active = highlighted == index
                 val tint by animateColorAsState(
                     if (active) colors.accentContent else colors.textSecondary,
-                    spring(stiffness = Spring.StiffnessMediumLow),
+                    Motion.enter(Motion.SHORT),
                     label = "tabTint",
                 )
                 Column(
@@ -439,7 +445,6 @@ fun GlassTabBar(
                         .fillMaxHeight()
                         .clip(Capsule())
                         .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
-                            pulse()
                             if (index != selectedIndex) {
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 onSelect(index)
@@ -462,6 +467,14 @@ fun GlassTabBar(
             }
         }
     }
+}
+
+/** Gentle stretch along the direction of travel, plus swell while pressed. */
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.indicatorTransform(velocity: Float, press: Float) {
+    val stretch = (abs(velocity) * 0.035f).coerceAtMost(0.16f)
+    val s = 1f + 0.14f * press
+    scaleX = s * (1f + stretch)
+    scaleY = s * (1f - stretch * 0.35f)
 }
 
 /**
@@ -487,9 +500,9 @@ fun GlassSheet(
     LaunchedEffect(visible) {
         if (visible) {
             rendered = true
-            hidden.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 360f))
+            hidden.animateTo(0f, Motion.panel())
         } else {
-            hidden.animateTo(1f, spring(dampingRatio = 1f, stiffness = 480f))
+            hidden.animateTo(1f, tween(Motion.MEDIUM - 60, easing = Motion.EmphasizedAccelerate))
             rendered = false
         }
     }
@@ -535,7 +548,7 @@ fun GlassSheet(
                                 if (hidden.value > 0.25f || velocity > 1400f) {
                                     onDismiss()
                                 } else {
-                                    hidden.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 420f))
+                                    hidden.animateTo(0f, Motion.panel())
                                 }
                             },
                         ),
@@ -604,8 +617,8 @@ fun ToastHost(modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = toast != null,
         modifier = modifier,
-        enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f), initialScale = 0.85f),
-        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.9f),
+        enter = fadeIn(Motion.enter(Motion.SHORT)) + scaleIn(Motion.enter(), initialScale = 0.92f),
+        exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.95f),
     ) {
         val shown = last ?: return@AnimatedVisibility
         val colors = Shard.colors
@@ -663,11 +676,7 @@ fun GlassSegmented(
 ) {
     val colors = Shard.colors
     val haptics = LocalHapticFeedback.current
-    val position by animateFloatAsState(
-        selectedIndex.toFloat(),
-        spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "segment",
-    )
+    val position by animateFloatAsState(selectedIndex.toFloat(), Motion.glide(), label = "segment")
     BoxWithConstraints(
         modifier
             .height(height)
@@ -724,11 +733,7 @@ fun GlassSegmented(
 fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val colors = Shard.colors
     val haptics = LocalHapticFeedback.current
-    val progress by animateFloatAsState(
-        if (checked) 1f else 0f,
-        spring(dampingRatio = 0.62f, stiffness = 520f),
-        label = "switch",
-    )
+    val progress by animateFloatAsState(if (checked) 1f else 0f, Motion.glide(), label = "switch")
     val track by animateColorAsState(
         if (checked) colors.accent else colors.textTertiary.copy(alpha = 0.35f),
         label = "switchTrack",

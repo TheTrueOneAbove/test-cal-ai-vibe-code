@@ -105,6 +105,9 @@ dependencies {
   implementation(libs.shapes)
   implementation(libs.markdown.renderer.m3)
   implementation(libs.markdown.renderer.coil3)
+  implementation(libs.anthropic.java)
+  implementation(libs.kotlin.reflect)
+  implementation(libs.androidx.profileinstaller)
 
   testImplementation(platform(libs.androidx.compose.bom))
   testImplementation(libs.androidx.compose.ui.test.junit4)

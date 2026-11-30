@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# OpenTelemetry (a dependency of the Anthropic SDK) references the AutoValue annotation, which
+# only exists at compile time.
+-dontwarn com.google.auto.value.AutoValue

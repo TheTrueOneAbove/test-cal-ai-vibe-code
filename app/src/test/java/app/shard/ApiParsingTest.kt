@@ -1,6 +1,6 @@
 package app.shard
 
-import app.shard.data.ModrinthRepository
+import app.shard.data.DependencyType
 import app.shard.data.ProjectType
 import app.shard.data.SearchFilters
 import app.shard.data.api.ModrinthApi
@@ -8,7 +8,9 @@ import app.shard.data.api.Project
 import app.shard.data.api.SearchResponse
 import app.shard.data.api.ShardJson
 import app.shard.data.api.Version
-import app.shard.data.bannerUrl
+import app.shard.data.sources.ModrinthSource
+import app.shard.data.sources.toDetail
+import app.shard.data.sources.toVersion
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -25,7 +27,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 class ApiParsingTest {
 
     private val server = MockWebServer()
-    private lateinit var repository: ModrinthRepository
+    private lateinit var source: ModrinthSource
 
     @Before
     fun setUp() {
@@ -35,7 +37,7 @@ class ApiParsingTest {
             .addConverterFactory(ShardJson.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(ModrinthApi::class.java)
-        repository = ModrinthRepository(api)
+        source = ModrinthSource(api)
     }
 
     @After
@@ -44,10 +46,11 @@ class ApiParsingTest {
     @Test
     fun `search request sends facets and index and parses hits`() = runTest {
         server.enqueue(MockResponse(body = SEARCH_JSON))
-        val result = repository.search(
+        val result = source.search(
             query = "  sodium ",
             filters = SearchFilters(type = ProjectType.Mod, loaders = setOf("fabric")),
             offset = 20,
+            limit = 20,
         )
         val request = server.takeRequest()
         val url = request.url
@@ -57,38 +60,45 @@ class ApiParsingTest {
         assertEquals("20", url.queryParameter("offset"))
         assertEquals("""[["project_type:mod"],["categories:fabric"]]""", url.queryParameter("facets"))
 
-        assertEquals(171070, result.totalHits)
-        val hit = result.hits.single()
+        assertEquals(171070, result.total)
+        val hit = result.items.single()
         assertEquals("fabric-api", hit.slug)
-        assertEquals(listOf("fabric", "library"), hit.displayCategories)
-        assertNull(hit.featuredGallery)
+        assertEquals(listOf("Fabric", "Library"), hit.categories)
+        assertNull(hit.bannerUrl)
         assertEquals(15435287, hit.color)
+        assertEquals(25000L, hit.follows)
     }
 
     @Test
     fun `blank query is omitted`() = runTest {
         server.enqueue(MockResponse(body = """{"hits":[],"offset":0,"limit":20,"total_hits":0}"""))
-        repository.search("   ", SearchFilters(), offset = 0)
+        source.search("   ", SearchFilters(), offset = 0, limit = 20)
         assertNull(server.takeRequest().url.queryParameter("query"))
     }
 
     @Test
-    fun `project with nulls and unknown fields parses`() {
+    fun `project with nulls and unknown fields maps to the shared model`() {
         val project = ShardJson.decodeFromString(Project.serializer(), PROJECT_JSON)
         assertEquals("sodium", project.slug)
-        assertEquals(258588659L, project.downloads)
-        assertEquals("LGPL-3.0-only", project.license?.id)
         assertNull(project.wikiUrl)
-        assertEquals("https://cdn.modrinth.com/data/AANobbMI/images/b.webp", project.bannerUrl)
+        val detail = project.toDetail()
+        assertEquals(258588659L, detail.downloads)
+        assertEquals("GNU Lesser General Public License v3.0 only", detail.licenseName)
+        // The featured image is the banner, and its full-size URL is used for the hero.
+        assertEquals("https://cdn.modrinth.com/data/AANobbMI/images/b.webp", detail.bannerThumbUrl)
+        assertEquals("https://modrinth.com/mod/sodium", detail.webUrl)
+        assertEquals(listOf("Source code", "Report issues", "Discord"), detail.links.map { it.label })
     }
 
     @Test
-    fun `version without changelog parses and exposes the primary file`() {
-        val version = ShardJson.decodeFromString(Version.serializer(), VERSION_JSON)
+    fun `version without changelog maps to the shared model`() {
+        val version = ShardJson.decodeFromString(Version.serializer(), VERSION_JSON).toVersion()
         assertNull(version.changelog)
-        assertEquals("beta", version.versionType)
+        assertEquals("beta", version.type)
         assertEquals("sodium-neoforge-0.8.14-beta.3+mc1.21.1.jar", version.primaryFile?.filename)
-        assertEquals("required", version.dependencies.single().dependencyType)
+        val dependency = version.dependencies.single()
+        assertEquals("P7dR8mSH", dependency.projectId)
+        assertEquals(DependencyType.Required, dependency.type)
     }
 
     @Test

@@ -142,6 +142,15 @@ data class User(
 
 @Immutable
 @Serializable
+data class ModrinthUser(
+    val id: String,
+    val username: String,
+    val name: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+)
+
+@Immutable
+@Serializable
 data class CategoryTag(
     val name: String,
     @SerialName("project_type") val projectType: String,

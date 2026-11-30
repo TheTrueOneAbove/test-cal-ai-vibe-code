@@ -3,21 +3,24 @@ package app.shard.ui.project
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.shard.data.AccountManager
+import app.shard.data.ContentRepository
+import app.shard.data.Creator
+import app.shard.data.DependencyRef
 import app.shard.data.Downloader
 import app.shard.data.LibraryStore
-import app.shard.data.ModrinthRepository
+import app.shard.data.ProjectDetail
 import app.shard.data.ProjectPreview
+import app.shard.data.ProjectVersion
 import app.shard.data.SavedProject
-import app.shard.data.api.Dependency
-import app.shard.data.api.Project
-import app.shard.data.api.TeamMember
-import app.shard.data.api.Version
-import app.shard.data.api.VersionFile
-import app.shard.data.toPreview
+import app.shard.data.Source
+import app.shard.data.VersionFileInfo
+import app.shard.ui.components.MarkdownChunker
 import app.shard.ui.components.friendlyMessage
 import app.shard.util.Format
 import app.shard.util.VersionComparator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,53 +30,69 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class ProjectState(
+    val source: Source,
     val preview: ProjectPreview? = null,
-    val project: Project? = null,
+    val project: ProjectDetail? = null,
     val loading: Boolean = true,
     val error: String? = null,
-    val versions: List<Version>? = null,
+    /** Description split into lazily rendered chunks; null until prepared. */
+    val bodyChunks: List<String>? = null,
+    val versions: List<ProjectVersion>? = null,
     val versionsError: String? = null,
-    val members: List<TeamMember> = emptyList(),
+    val creators: List<Creator> = emptyList(),
     val saved: Boolean = false,
 ) {
     val title: String get() = project?.title ?: preview?.title.orEmpty()
     val iconUrl: String? get() = project?.iconUrl ?: preview?.iconUrl
     val color: Int? get() = project?.color ?: preview?.color
     val projectId: String? get() = project?.id ?: preview?.id
+    val key: String? get() = projectId?.let { "${source.id}:$it" }
     val author: String?
-        get() = members.firstOrNull { it.role.equals("Owner", ignoreCase = true) }?.user?.username
-            ?: members.firstOrNull()?.user?.username
+        get() = creators.firstOrNull { it.role.equals("Owner", ignoreCase = true) }?.name
+            ?: creators.firstOrNull()?.name
             ?: preview?.author
+            ?: project?.authors?.firstOrNull()?.name
 }
 
 @Immutable
 data class VersionFilter(val loader: String? = null, val gameVersion: String? = null)
 
 @Immutable
-data class DependencyInfo(val dependency: Dependency, val project: Project?)
+data class DependencyInfo(val dependency: DependencyRef, val project: ProjectPreview?)
 
 @Immutable
 data class VersionDetail(
-    val version: Version,
+    val version: ProjectVersion,
     val changelog: String? = null,
     val loading: Boolean = true,
     val dependencies: List<DependencyInfo> = emptyList(),
 )
 
+sealed interface DownloadResult {
+    data class Started(val filename: String, val folder: String) : DownloadResult
+    /** The platform doesn't allow downloads outside its website; open this page instead. */
+    data class OpenInBrowser(val url: String, val reason: String) : DownloadResult
+    data object Failed : DownloadResult
+}
+
 class ProjectViewModel(
+    private val source: Source,
     private val idOrSlug: String,
-    private val repo: ModrinthRepository,
+    private val repo: ContentRepository,
     private val library: LibraryStore,
     private val downloader: Downloader,
+    private val accounts: AccountManager,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
         ProjectState(
-            preview = repo.preview(idOrSlug),
-            project = repo.cachedProject(idOrSlug),
+            source = source,
+            preview = repo.preview(source, idOrSlug),
+            project = repo.cachedProject(source, idOrSlug),
         ),
     )
     val state: StateFlow<ProjectState> = _state.asStateFlow()
@@ -81,11 +100,17 @@ class ProjectViewModel(
     private val _filter = MutableStateFlow(VersionFilter())
     val filter: StateFlow<VersionFilter> = _filter.asStateFlow()
 
-    val filteredVersions: StateFlow<List<Version>> = combine(_state, _filter) { s, f ->
+    val filteredVersions: StateFlow<List<ProjectVersion>> = combine(_state, _filter) { s, f ->
         s.versions.orEmpty().filter { v ->
             (f.loader == null || f.loader in v.loaders) && (f.gameVersion == null || f.gameVersion in v.gameVersions)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Null when following doesn't apply (CurseForge, or not signed in to Modrinth). */
+    val following: StateFlow<Boolean?> = combine(accounts.modrinth, accounts.following, _state) { account, list, s ->
+        if (source != Source.Modrinth || account == null) null
+        else list?.any { it.id == s.projectId } ?: false
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _versionDetail = MutableStateFlow<VersionDetail?>(null)
     val versionDetail: StateFlow<VersionDetail?> = _versionDetail.asStateFlow()
@@ -94,6 +119,7 @@ class ProjectViewModel(
     private var detailJob: Job? = null
 
     init {
+        _state.value.project?.let { prepareBody(it) }
         load()
         viewModelScope.launch {
             library.saved.collect { list ->
@@ -107,18 +133,28 @@ class ProjectViewModel(
         _state.update { it.copy(loading = it.project == null, error = null) }
         viewModelScope.launch {
             try {
-                val project = repo.project(idOrSlug)
+                val project = repo.project(source, idOrSlug)
                 _state.update { it.copy(project = project, loading = false) }
                 updateSaved()
+                prepareBody(project)
                 launch { loadVersions(project.id) }
                 launch {
-                    runCatching { repo.members(project.id) }.onSuccess { members -> _state.update { it.copy(members = members) } }
+                    runCatching { repo.creators(project) }.onSuccess { list -> _state.update { it.copy(creators = list) } }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = e.friendlyMessage()) }
             }
+        }
+    }
+
+    private fun prepareBody(project: ProjectDetail) {
+        viewModelScope.launch {
+            val chunks = withContext(Dispatchers.Default) {
+                if (project.body.isBlank()) emptyList() else MarkdownChunker.chunks(project.body)
+            }
+            _state.update { it.copy(bodyChunks = chunks) }
         }
     }
 
@@ -130,7 +166,7 @@ class ProjectViewModel(
 
     private suspend fun loadVersions(projectId: String) {
         try {
-            val versions = repo.versions(projectId)
+            val versions = repo.versions(source, projectId)
             _state.update { it.copy(versions = versions, versionsError = null) }
         } catch (e: CancellationException) {
             throw e
@@ -140,48 +176,57 @@ class ProjectViewModel(
     }
 
     private fun updateSaved() {
-        val s = _state.value
-        val id = s.projectId
-        _state.update { it.copy(saved = savedList.any { p -> p.id == id || p.slug == idOrSlug }) }
+        val key = _state.value.key
+        _state.update { it.copy(saved = savedList.any { p -> p.key == key || (p.source == source.id && p.slug == idOrSlug) }) }
     }
 
     /** Release game versions this project supports, newest first. */
-    fun gameVersionOptions(project: Project): List<String> =
-        project.gameVersions.filter { Format.RELEASE_VERSION.matches(it) }.sortedWith(VersionComparator.reversed())
+    fun gameVersionOptions(project: ProjectDetail): List<String> =
+        project.gameVersions.filter { Format.RELEASE_VERSION.matches(it) }.distinct().sortedWith(VersionComparator.reversed())
 
     fun setLoaderFilter(loader: String?) = _filter.update { it.copy(loader = loader) }
     fun setGameVersionFilter(version: String?) = _filter.update { it.copy(gameVersion = version) }
 
-    /** The version the big Download button should offer: newest release matching the filters. */
-    fun suggestedVersion(): Version? {
+    /** The version the big Download button offers: newest release matching the filters. */
+    fun suggestedVersion(): ProjectVersion? {
         val list = filteredVersions.value.ifEmpty { _state.value.versions.orEmpty() }
-        return list.firstOrNull { it.versionType == "release" } ?: list.firstOrNull()
+        return list.firstOrNull { it.type == "release" } ?: list.firstOrNull()
+    }
+
+    fun currentPreview(): ProjectPreview? {
+        val s = _state.value
+        return s.project?.toPreview(s.author) ?: s.preview
     }
 
     fun toggleSaved(onResult: (saved: Boolean) -> Unit) {
-        val s = _state.value
-        val preview = s.project?.toPreview(s.author) ?: s.preview ?: return
+        val preview = currentPreview() ?: return
         viewModelScope.launch { onResult(library.toggle(preview)) }
     }
 
-    fun openVersion(version: Version) {
+    fun toggleFollow(onResult: (Result<Boolean>) -> Unit) {
+        val preview = currentPreview() ?: return
+        val follow = following.value != true
+        viewModelScope.launch {
+            onResult(accounts.setFollowing(preview, follow).map { follow })
+        }
+    }
+
+    fun openVersion(version: ProjectVersion) {
         detailJob?.cancel()
         _versionDetail.value = VersionDetail(version = version, changelog = version.changelog, loading = true)
+        val projectId = _state.value.projectId ?: return
         detailJob = viewModelScope.launch {
-            val full = runCatching { repo.version(version.id) }.getOrNull()
-            val deps = (full ?: version).dependencies
-            val projectIds = deps.mapNotNull { it.projectId }.distinct()
-            val projects = if (projectIds.isEmpty()) emptyMap() else {
-                runCatching { repo.projects(projectIds) }.getOrDefault(emptyList()).associateBy { it.id }
-            }
+            val changelog = version.changelog ?: runCatching { repo.changelog(source, projectId, version.id) }.getOrNull()
+            val ids = version.dependencies.map { it.projectId }.distinct()
+            val projects = runCatching { repo.projects(source, ids) }.getOrDefault(emptyList()).associateBy { it.id }
             _versionDetail.update { current ->
                 if (current?.version?.id != version.id) current
                 else current.copy(
-                    changelog = full?.changelog ?: version.changelog,
+                    changelog = changelog,
                     loading = false,
-                    dependencies = deps
-                        .sortedBy { DEPENDENCY_ORDER.indexOf(it.dependencyType) }
-                        .map { DependencyInfo(it, it.projectId?.let(projects::get)) },
+                    dependencies = version.dependencies
+                        .sortedBy { it.type.ordinal }
+                        .map { DependencyInfo(it, projects[it.projectId]?.also(repo::rememberPreview)) },
                 )
             }
         }
@@ -192,13 +237,15 @@ class ProjectViewModel(
         _versionDetail.value = null
     }
 
-    /** Starts a download; returns the destination folder, or null on failure. */
-    fun download(version: Version, file: VersionFile? = version.primaryFile): String? {
-        val target = file ?: return null
-        return downloader.download(target, _state.value.title.ifEmpty { version.name })
-    }
-
-    private companion object {
-        val DEPENDENCY_ORDER = listOf("required", "optional", "embedded", "incompatible")
+    fun download(version: ProjectVersion, file: VersionFileInfo? = version.primaryFile): DownloadResult {
+        val project = _state.value.project
+        val target = file ?: return DownloadResult.Failed
+        if (target.url == null || project?.downloadsBlockedReason != null) {
+            val page = project?.webUrl ?: return DownloadResult.Failed
+            val url = if (source == Source.CurseForge) "$page/files/${version.id}" else page
+            return DownloadResult.OpenInBrowser(url, project.downloadsBlockedReason ?: "This file can only be downloaded from the website.")
+        }
+        val folder = downloader.download(target, _state.value.title.ifEmpty { version.name }) ?: return DownloadResult.Failed
+        return DownloadResult.Started(target.filename, folder)
     }
 }

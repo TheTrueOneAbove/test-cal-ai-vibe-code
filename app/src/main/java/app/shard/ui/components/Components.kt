@@ -1,5 +1,6 @@
 package app.shard.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Update
@@ -46,56 +46,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.shard.data.MissingApiKeyException
 import app.shard.data.ProjectPreview
+import app.shard.data.Source
 import app.shard.ui.glass.GlassButton
 import app.shard.ui.glass.glassCard
 import app.shard.ui.glass.rememberPressProgress
 import app.shard.ui.theme.Shard
 import app.shard.ui.theme.vividTint
 import app.shard.util.Format
-import coil3.compose.AsyncImage
-import coil3.compose.SubcomposeAsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
-
-@Composable
-fun ProjectIcon(
-    url: String?,
-    modifier: Modifier = Modifier,
-    size: Dp = 56.dp,
-    color: Int? = null,
-) {
-    val colors = Shard.colors
-    val shape = RoundedRectangle(size * 0.27f)
-    val placeholder = color?.let { vividTint(it).copy(alpha = 0.28f) } ?: colors.cardFillTop
-    Box(
-        modifier
-            .size(size)
-            .clip(shape)
-            .background(placeholder),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (url.isNullOrBlank()) {
-            Icon(Icons.Rounded.Extension, null, tint = colors.textSecondary, modifier = Modifier.size(size * 0.5f))
-        } else {
-            AsyncImage(
-                model = url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
 
 @Composable
 fun Stat(icon: ImageVector, text: String, modifier: Modifier = Modifier, tint: Color = Shard.colors.textSecondary) {
@@ -126,17 +92,15 @@ fun TagPill(text: String, modifier: Modifier = Modifier, icon: ImageVector? = nu
     }
 }
 
-/** Search result / library card. [iconModifier] lets callers attach shared-element transitions. */
+/** Search result / library card. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectCard(
     preview: ProjectPreview,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    categories: List<String> = emptyList(),
-    updated: String? = null,
     showBanner: Boolean = true,
-    iconModifier: Modifier = Modifier,
+    showSource: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = Shard.colors
@@ -147,7 +111,7 @@ fun ProjectCard(
     Column(
         modifier
             .graphicsLayer {
-                val s = 1f - 0.025f * press.value
+                val s = 1f - 0.02f * press.value
                 scaleX = s
                 scaleY = s
             }
@@ -161,12 +125,7 @@ fun ProjectCard(
                     .fillMaxWidth()
                     .aspectRatio(2.4f),
             ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(banner).crossfade(260).build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                BannerImage(banner, Modifier.fillMaxSize())
                 // Melt the banner into the glass below.
                 Box(
                     Modifier
@@ -181,7 +140,7 @@ fun ProjectCard(
             }
         }
         Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp), verticalAlignment = Alignment.Top) {
-            ProjectIcon(preview.iconUrl, iconModifier, size = 60.dp, color = preview.color)
+            ProjectIcon(preview.iconUrl, size = 60.dp, color = preview.color)
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -221,10 +180,11 @@ fun ProjectCard(
             itemVerticalAlignment = Alignment.CenterVertically,
             maxLines = 2,
         ) {
+            if (showSource && preview.source != Source.Modrinth) TagPill(preview.source.label, tint = colors.accentContent)
             Stat(Icons.Rounded.Download, Format.compact(preview.downloads))
-            Stat(Icons.Rounded.FavoriteBorder, Format.compact(preview.follows))
-            if (!updated.isNullOrBlank()) Stat(Icons.Rounded.Update, Format.timeAgo(updated))
-            categories.take(3).forEach { TagPill(Format.tag(it)) }
+            preview.follows?.let { Stat(Icons.Rounded.FavoriteBorder, Format.compact(it)) }
+            if (!preview.updated.isNullOrBlank()) Stat(Icons.Rounded.Update, Format.timeAgo(preview.updated))
+            preview.categories.take(3).forEach { TagPill(it) }
         }
     }
 }
@@ -349,31 +309,6 @@ fun InlineRetry(message: String, onRetry: () -> Unit, modifier: Modifier = Modif
     }
 }
 
-/** A coil image with a shimmer while loading; used for gallery tiles. */
-@Composable
-fun ShimmerImage(url: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
-    SubcomposeAsyncImage(
-        model = url,
-        contentDescription = null,
-        contentScale = contentScale,
-        modifier = modifier,
-        loading = { Box(Modifier.fillMaxSize().shimmer()) },
-    )
-}
-
-/** Maps network failures to friendly copy. */
-fun Throwable.friendlyMessage(): String = when (this) {
-    is java.net.UnknownHostException, is java.net.ConnectException -> "You appear to be offline. Check your connection and try again."
-    is java.net.SocketTimeoutException -> "Modrinth is taking too long to respond."
-    is retrofit2.HttpException -> when (code()) {
-        404 -> "This project could not be found."
-        429 -> "Too many requests. Give it a moment and try again."
-        in 500..599 -> "Modrinth is having trouble right now."
-        else -> "Request failed (${code()})."
-    }
-    else -> "Something went wrong."
-}
-
 /** Selectable chip for use inside content and sheets (lightweight glass). */
 @Composable
 fun LiteChip(
@@ -384,30 +319,23 @@ fun LiteChip(
     icon: ImageVector? = null,
 ) {
     val colors = Shard.colors
-    val fill by androidx.compose.animation.animateColorAsState(
+    val fill by animateColorAsState(
         if (selected) colors.accent.copy(alpha = if (colors.isDark) 0.9f else 0.85f) else colors.textPrimary.copy(alpha = if (colors.isDark) 0.07f else 0.05f),
         label = "liteChipFill",
     )
-    val content by androidx.compose.animation.animateColorAsState(
-        if (selected) colors.onAccent else colors.textPrimary,
-        label = "liteChipContent",
-    )
+    val content by animateColorAsState(if (selected) colors.onAccent else colors.textPrimary, label = "liteChipContent")
     val interaction = remember { MutableInteractionSource() }
     val press = rememberPressProgress(interaction)
     Row(
         modifier
             .graphicsLayer {
-                val s = 1f - 0.05f * press.value
+                val s = 1f - 0.04f * press.value
                 scaleX = s
                 scaleY = s
             }
             .height(36.dp)
             .clip(Capsule())
             .background(fill)
-            .then(
-                if (selected) Modifier
-                else Modifier.background(Brush.verticalGradient(listOf(colors.rimLight.copy(alpha = colors.rimLight.alpha * 0.25f), Color.Transparent))),
-            )
             .clickable(interaction, indication = null, role = Role.Checkbox, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -428,4 +356,19 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         color = Shard.colors.textTertiary,
         modifier = modifier,
     )
+}
+
+/** Maps failures to friendly copy. */
+fun Throwable.friendlyMessage(): String = when (this) {
+    is MissingApiKeyException -> "Connect CurseForge with an API key in Settings → Accounts to browse it."
+    is java.net.UnknownHostException, is java.net.ConnectException -> "You appear to be offline. Check your connection and try again."
+    is java.net.SocketTimeoutException -> "The server is taking too long to respond."
+    is retrofit2.HttpException -> when (code()) {
+        401, 403 -> "Access was denied. If this is CurseForge, check your API key in Settings → Accounts."
+        404 -> "This project could not be found."
+        429 -> "Too many requests. Give it a moment and try again."
+        in 500..599 -> "The server is having trouble right now."
+        else -> "Request failed (${code()})."
+    }
+    else -> "Something went wrong."
 }

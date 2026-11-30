@@ -18,6 +18,8 @@ import kotlinx.serialization.json.Json
 @Immutable
 @Serializable
 data class SavedProject(
+    /** [Source.id]; projects saved before CurseForge support have no value and are Modrinth. */
+    val source: String = Source.Modrinth.id,
     val id: String,
     val slug: String,
     val title: String,
@@ -26,12 +28,15 @@ data class SavedProject(
     val author: String? = null,
     val projectType: String = "mod",
     val downloads: Long = 0,
-    val follows: Long = 0,
+    val follows: Long? = null,
     val color: Int? = null,
     val bannerUrl: String? = null,
     val savedAt: Long = 0,
 ) {
+    val key: String get() = "$source:$id"
+
     fun toPreview() = ProjectPreview(
+        source = Source.fromId(source),
         id = id,
         slug = slug,
         title = title,
@@ -47,6 +52,7 @@ data class SavedProject(
 }
 
 fun ProjectPreview.toSaved(now: Long = System.currentTimeMillis()) = SavedProject(
+    source = source.id,
     id = id,
     slug = slug,
     title = title,
@@ -66,29 +72,30 @@ private val Context.libraryDataStore: DataStore<Preferences> by preferencesDataS
 class LibraryStore(context: Context, private val json: Json) {
 
     private val store = context.applicationContext.libraryDataStore
-    private val key = stringPreferencesKey("saved_projects")
+    private val prefsKey = stringPreferencesKey("saved_projects")
     private val serializer = ListSerializer(SavedProject.serializer())
 
     /** Saved projects, most recently saved first. */
     val saved: Flow<List<SavedProject>> = store.data
-        .map { prefs -> decode(prefs[key]) }
+        .map { prefs -> decode(prefs[prefsKey]) }
         .distinctUntilChanged()
 
-    fun isSaved(projectId: String): Flow<Boolean> =
-        saved.map { list -> list.any { it.id == projectId } }.distinctUntilChanged()
+    fun isSaved(key: String): Flow<Boolean> =
+        saved.map { list -> list.any { it.key == key } }.distinctUntilChanged()
 
     suspend fun save(project: SavedProject) = update { list ->
-        listOf(project) + list.filterNot { it.id == project.id }
+        listOf(project) + list.filterNot { it.key == project.key }
     }
 
-    suspend fun remove(projectId: String) = update { list -> list.filterNot { it.id == projectId } }
+    /** [key] is [SavedProject.key] / [ProjectPreview.key]. */
+    suspend fun remove(key: String) = update { list -> list.filterNot { it.key == key } }
 
     /** Toggles membership and returns true when the project is now saved. */
     suspend fun toggle(preview: ProjectPreview): Boolean {
         var nowSaved = false
         update { list ->
-            if (list.any { it.id == preview.id }) {
-                list.filterNot { it.id == preview.id }
+            if (list.any { it.key == preview.key }) {
+                list.filterNot { it.key == preview.key }
             } else {
                 nowSaved = true
                 listOf(preview.toSaved()) + list
@@ -97,16 +104,16 @@ class LibraryStore(context: Context, private val json: Json) {
         return nowSaved
     }
 
-    /** Refreshes stored stats (downloads, icons...) without changing order. */
+    /** Refreshes stored stats (downloads, icons...) without changing order. Keyed by [ProjectPreview.key]. */
     suspend fun refreshFrom(previews: Map<String, ProjectPreview>) = update { list ->
         list.map { saved ->
-            previews[saved.id]?.toSaved(now = saved.savedAt)?.copy(author = saved.author ?: previews[saved.id]?.author)
-                ?: saved
+            val fresh = previews[saved.key] ?: return@map saved
+            fresh.toSaved(now = saved.savedAt).copy(author = fresh.author ?: saved.author)
         }
     }
 
     private suspend fun update(transform: (List<SavedProject>) -> List<SavedProject>) {
-        store.edit { prefs -> prefs[key] = json.encodeToString(serializer, transform(decode(prefs[key]))) }
+        store.edit { prefs -> prefs[prefsKey] = json.encodeToString(serializer, transform(decode(prefs[prefsKey]))) }
     }
 
     private fun decode(raw: String?): List<SavedProject> =

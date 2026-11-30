@@ -5,15 +5,15 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import androidx.core.net.toUri
-import app.shard.data.api.VersionFile
 
 /** Hands file downloads to the system DownloadManager, which shows progress in the notification shade. */
 class Downloader(private val context: Context, private val userAgent: String) {
 
     /** Returns the folder the file is saved to, or null if the download could not be started. */
-    fun download(file: VersionFile, projectTitle: String): String? = runCatching {
+    fun download(file: VersionFileInfo, projectTitle: String): String? = runCatching {
+        val url = file.url ?: return null
         val manager = context.getSystemService(DownloadManager::class.java) ?: return null
-        val request = DownloadManager.Request(file.url.toUri())
+        val request = DownloadManager.Request(url.toUri())
             .setTitle(file.filename)
             .setDescription(projectTitle)
             .setMimeType(mimeTypeFor(file.filename))

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,20 +36,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import app.shard.data.AccountManager
+import app.shard.data.ContentRepository
 import app.shard.data.LibraryStore
-import app.shard.data.ModrinthRepository
 import app.shard.data.ProjectPreview
 import app.shard.data.ProjectType
 import app.shard.data.SavedProject
-import app.shard.data.toPreview
+import app.shard.data.Source
 import app.shard.ui.components.EmptyState
+import app.shard.ui.components.InlineRetry
 import app.shard.ui.components.LiteChip
 import app.shard.ui.components.ProjectCard
 import app.shard.ui.components.ProjectCardSkeleton
 import app.shard.ui.components.icon
+import app.shard.ui.glass.GlassSegmented
 import app.shard.ui.glass.LocalToaster
-import app.shard.ui.navigation.SharedKeys
-import app.shard.ui.navigation.sharedElement
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,26 +60,34 @@ import kotlinx.coroutines.launch
 
 class LibraryViewModel(
     private val library: LibraryStore,
-    private val repo: ModrinthRepository,
+    private val repo: ContentRepository,
+    private val accounts: AccountManager,
 ) : ViewModel() {
 
     val saved: StateFlow<List<SavedProject>?> =
         library.saved.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    val modrinthAccount = accounts.modrinth
+    val following = accounts.following
+    val followingError = accounts.followingError
+
     private var refreshed = false
 
-    fun remove(project: SavedProject) = viewModelScope.launch { library.remove(project.id) }
+    fun remove(project: SavedProject) = viewModelScope.launch { library.remove(project.key) }
 
     fun restore(project: SavedProject) = viewModelScope.launch { library.save(project) }
+
+    fun refreshFollowing() = viewModelScope.launch { accounts.refreshFollowing() }
 
     /** Refreshes download counts and icons of saved projects once per session. */
     fun refreshStats(list: List<SavedProject>) {
         if (refreshed || list.isEmpty()) return
         refreshed = true
         viewModelScope.launch {
-            runCatching { repo.projects(list.map { it.id }) }.onSuccess { projects ->
-                library.refreshFrom(projects.associate { it.id to it.toPreview(author = null) })
+            val fresh = list.groupBy { Source.fromId(it.source) }.flatMap { (source, items) ->
+                runCatching { repo.projects(source, items.map { it.id }) }.getOrDefault(emptyList())
             }
+            if (fresh.isNotEmpty()) library.refreshFrom(fresh.associateBy { it.key })
         }
     }
 }
@@ -90,11 +102,17 @@ fun LibraryContent(
     onExplore: () -> Unit,
 ) {
     val saved by viewModel.saved.collectAsStateWithLifecycle()
+    val account by viewModel.modrinthAccount.collectAsStateWithLifecycle()
+    val following by viewModel.following.collectAsStateWithLifecycle()
+    val followingError by viewModel.followingError.collectAsStateWithLifecycle()
     val colors = Shard.colors
     val toaster = LocalToaster.current
     var typeFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var segment by rememberSaveable { mutableIntStateOf(0) }
+    val showFollowing = account != null && segment == 1
 
     LaunchedEffect(saved) { saved?.let(viewModel::refreshStats) }
+    LaunchedEffect(showFollowing) { if (showFollowing && following == null) viewModel.refreshFollowing() }
 
     val list = saved
     val types = remember(list) { list.orEmpty().map { it.projectType }.distinct() }
@@ -110,15 +128,58 @@ fun LibraryContent(
             Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
                 Text("Library", style = MaterialTheme.typography.displaySmall, color = colors.textPrimary)
                 Text(
-                    when (val n = list?.size ?: 0) {
-                        0 -> "Projects you save appear here"
-                        1 -> "1 saved project"
-                        else -> "$n saved projects"
+                    when {
+                        showFollowing -> "Projects ${account?.username} follows on Modrinth"
+                        (list?.size ?: 0) == 0 -> "Projects you save appear here"
+                        list?.size == 1 -> "1 saved project"
+                        else -> "${list?.size} saved projects"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textTertiary,
                 )
             }
+        }
+        if (account != null) {
+            item(key = "segments") {
+                GlassSegmented(
+                    options = listOf("Saved", "Following"),
+                    selectedIndex = segment,
+                    onSelect = { segment = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+            }
+        }
+        if (showFollowing) {
+            val follows = following
+            when {
+                follows == null && followingError != null -> item(key = "following-error") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                        InlineRetry(followingError ?: "", onRetry = { viewModel.refreshFollowing() })
+                    }
+                }
+                follows == null -> items(2, key = { "following-skeleton-$it" }) {
+                    ProjectCardSkeleton(Modifier.padding(horizontal = 16.dp))
+                }
+                follows.isEmpty() -> item(key = "following-empty") {
+                    EmptyState(
+                        icon = Icons.Rounded.NotificationsNone,
+                        title = "Not following anything yet",
+                        message = "Tap Follow on a Modrinth project to keep up with its updates.",
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+                else -> items(follows, key = { "follow-${it.key}" }) { preview ->
+                    ProjectCard(
+                        preview = preview,
+                        onClick = { onOpenProject(preview) },
+                        showBanner = showBanners,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = null),
+                    )
+                }
+            }
+            return@LazyColumn
         }
         if (types.size > 1) {
             item(key = "types") {
@@ -142,17 +203,20 @@ fun LibraryContent(
                     message = "Tap the heart on any project to keep it here for later.",
                     actionLabel = "Explore projects",
                     onAction = onExplore,
-                    modifier = Modifier.padding(horizontal = 16.dp).animateItem(),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
-            else -> items(visible, key = { it.id }) { project ->
+            else -> items(visible, key = { it.key }) { project ->
                 val preview = remember(project) { project.toPreview() }
                 ProjectCard(
                     preview = preview,
                     onClick = { onOpenProject(preview) },
                     showBanner = showBanners,
-                    iconModifier = Modifier.sharedElement(SharedKeys.icon(project.id)),
-                    modifier = Modifier.padding(horizontal = 16.dp).animateItem(),
+                    showSource = true,
+                    // Removing an item slides the rest up; that's the one place movement helps.
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .animateItem(fadeInSpec = Motion.enter(), placementSpec = Motion.glide(), fadeOutSpec = Motion.exit()),
                     trailing = {
                         IconButton(
                             onClick = {
@@ -181,3 +245,4 @@ fun LibraryContent(
         }
     }
 }
+

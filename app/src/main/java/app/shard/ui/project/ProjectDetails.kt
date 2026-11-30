@@ -38,105 +38,101 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.shard.data.ProjectType
-import app.shard.data.api.ModrinthApi
-import app.shard.data.api.Project
+import app.shard.data.LinkKind
+import app.shard.data.ProjectDetail
+import app.shard.data.Source
 import app.shard.ui.components.SectionLabel
 import app.shard.ui.components.TagPill
+import app.shard.ui.components.rememberStillImage
 import app.shard.ui.glass.glassCard
 import app.shard.ui.theme.Shard
 import app.shard.util.Format
 import coil3.compose.AsyncImage
 import com.kyant.shapes.RoundedRectangle
 
-private data class LinkRow(val icon: ImageVector, val label: String, val url: String)
+private val LinkKind.icon: ImageVector
+    get() = when (this) {
+        LinkKind.Website -> Icons.Rounded.Language
+        LinkKind.Source -> Icons.Rounded.Code
+        LinkKind.Issues -> Icons.Rounded.BugReport
+        LinkKind.Wiki -> Icons.AutoMirrored.Rounded.MenuBook
+        LinkKind.Discord -> Icons.Rounded.Forum
+        LinkKind.Donate -> Icons.Rounded.VolunteerActivism
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Details(project: Project, state: ProjectState) {
+fun Details(project: ProjectDetail, state: ProjectState, modifier: Modifier = Modifier) {
     val colors = Shard.colors
     val uri = LocalUriHandler.current
-    val links = buildList {
-        add(LinkRow(Icons.Rounded.Language, "View on Modrinth", "${ModrinthApi.SITE_URL}/${ProjectType.fromApi(project.projectType).sitePath}/${project.slug}"))
-        project.sourceUrl?.let { add(LinkRow(Icons.Rounded.Code, "Source code", it)) }
-        project.issuesUrl?.let { add(LinkRow(Icons.Rounded.BugReport, "Report issues", it)) }
-        project.wikiUrl?.let { add(LinkRow(Icons.AutoMirrored.Rounded.MenuBook, "Wiki", it)) }
-        project.discordUrl?.let { add(LinkRow(Icons.Rounded.Forum, "Discord", it)) }
-        project.donationUrls.forEach { add(LinkRow(Icons.Rounded.VolunteerActivism, "Donate · ${Format.tag(it.platform.ifBlank { it.id })}", it.url)) }
-    }
+    val creators = state.creators.ifEmpty { project.authors }
 
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card("Links") {
-            links.forEachIndexed { i, link ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedRectangle(14.dp))
-                        .clickable { runCatching { uri.openUri(link.url) } }
-                        .padding(vertical = 11.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(link.icon, null, tint = colors.accentContent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(14.dp))
-                    Text(link.label, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
+            LinkRow(LinkKind.Website.icon, "View on ${project.source.label}") { runCatching { uri.openUri(project.webUrl) } }
+            project.links.forEach { link ->
+                LinkRow(link.kind.icon, link.label) { runCatching { uri.openUri(link.url) } }
+            }
+        }
+
+        if (project.clientSide != null || project.loaders.isNotEmpty() || project.gameVersions.isNotEmpty()) {
+            Card("Compatibility") {
+                project.clientSide?.let { InfoRow(Icons.Rounded.Computer, "Client", Format.side(it)) }
+                project.serverSide?.let { InfoRow(Icons.Rounded.Dns, "Server", Format.side(it)) }
+                if (project.loaders.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        project.loaders.forEach { TagPill(Format.tag(it), tint = colors.accentContent) }
+                    }
+                }
+                if (project.gameVersions.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Minecraft ${Format.gameVersionRange(project.gameVersions)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                    )
                 }
             }
         }
 
-        Card("Compatibility") {
-            InfoRow(Icons.Rounded.Computer, "Client", Format.side(project.clientSide))
-            InfoRow(Icons.Rounded.Dns, "Server", Format.side(project.serverSide))
-            if (project.loaders.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    project.loaders.forEach { TagPill(Format.tag(it), tint = colors.accentContent) }
-                }
-            }
-            if (project.gameVersions.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "Minecraft ${Format.gameVersionRange(project.gameVersions)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-
-        project.license?.let { license ->
+        project.licenseName?.let { license ->
             Card("License") {
+                val url = project.licenseUrl
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedRectangle(14.dp))
-                        .then(if (license.url != null) Modifier.clickable { runCatching { uri.openUri(license.url) } } else Modifier)
+                        .then(if (url != null) Modifier.clickable { runCatching { uri.openUri(url) } } else Modifier)
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Gavel, null, tint = colors.accentContent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(14.dp))
-                    Text(
-                        license.name?.takeIf { it.isNotBlank() } ?: license.id,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textPrimary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (license.url != null) Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
+                    Text(license, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                    if (url != null) Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
                 }
             }
         }
 
         Card("Timeline") {
-            InfoRow(null, "Published", Format.date(project.published))
-            InfoRow(null, "Updated", Format.date(project.updated))
+            InfoRow(null, "Published", Format.date(project.published).ifEmpty { "—" })
+            InfoRow(null, "Updated", Format.date(project.updated).ifEmpty { "—" })
             InfoRow(null, "Project ID", project.id)
         }
 
-        if (state.members.isNotEmpty()) {
-            Card("Creators") {
-                state.members.forEach { member ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val avatar = member.user.avatarUrl
+        if (creators.isNotEmpty()) {
+            Card(if (project.source == Source.Modrinth) "Creators" else "Authors") {
+                creators.forEach { member ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedRectangle(14.dp))
+                            .then(if (member.url != null) Modifier.clickable { runCatching { uri.openUri(member.url) } } else Modifier)
+                            .padding(vertical = 7.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val avatar = rememberStillImage(member.avatarUrl)
                         if (avatar != null) {
                             AsyncImage(
                                 model = avatar,
@@ -149,15 +145,31 @@ fun Details(project: Project, state: ProjectState) {
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(member.user.username, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (member.role.isNotBlank()) {
-                                Text(member.role, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary, maxLines = 1)
-                            }
+                            Text(member.name, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            member.role?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary, maxLines = 1) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LinkRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val colors = Shard.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedRectangle(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = colors.accentContent, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
     }
 }
 

@@ -72,8 +72,9 @@ fun vividTint(rgb: Int): Color {
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
-fun shardColors(accentArgb: Long, dark: Boolean): ShardColors {
+fun shardColors(accentArgb: Long, dark: Boolean, amoled: Boolean = false): ShardColors {
     val accent = Color(accentArgb)
+    if (amoled) return amoledColors(accent)
     return if (dark) {
         ShardColors(
             isDark = true,
@@ -129,6 +130,33 @@ fun shardColors(accentArgb: Long, dark: Boolean): ShardColors {
     }
 }
 
+/** Pure black: lit pixels only where there is content, with a faint glow under the status bar. */
+private fun amoledColors(accent: Color) = ShardColors(
+    isDark = true,
+    accent = accent,
+    accentContent = accent,
+    onAccent = Color(0xFF04120B),
+    textPrimary = Color(0xFFF2F4F8),
+    textSecondary = Color(0xFFA9B0BC),
+    textTertiary = Color(0xFF737B88),
+    glassTint = Color.Black.copy(alpha = 0.45f),
+    glassTintStrong = Color.Black.copy(alpha = 0.72f),
+    glassFallback = Color(0xFF0B0B0D).copy(alpha = 0.96f),
+    cardFillTop = Color.White.copy(alpha = 0.06f),
+    cardFillBottom = Color.White.copy(alpha = 0.025f),
+    rimLight = Color.White.copy(alpha = 0.16f),
+    rimShade = Color.White.copy(alpha = 0.03f),
+    wallpaperTop = Color.Black,
+    wallpaperBottom = Color.Black,
+    blobA = accent.copy(alpha = 0.55f),
+    blobB = Color.Transparent,
+    blobC = Color.Transparent,
+    scrim = Color.Black.copy(alpha = 0.6f),
+    success = Color(0xFF34E39A),
+    warning = Color(0xFFFFC857),
+    danger = Color(0xFFFF6B6B),
+)
+
 val LocalShardColors = staticCompositionLocalOf { shardColors(Accent.Emerald.argb, dark = true) }
 val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.Liquid }
 
@@ -160,13 +188,14 @@ private val ShardTypography = Typography(
 fun isDarkTheme(settings: AppSettings): Boolean = when (settings.themeMode) {
     ThemeMode.System -> isSystemInDarkTheme()
     ThemeMode.Light -> false
-    ThemeMode.Dark -> true
+    ThemeMode.Dark, ThemeMode.Amoled -> true
 }
 
 @Composable
 fun ShardTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val dark = isDarkTheme(settings)
-    val colors = remember(settings.accent, dark) { shardColors(settings.accent.argb, dark) }
+    val amoled = settings.themeMode == ThemeMode.Amoled
+    val colors = remember(settings.accent, dark, amoled) { shardColors(settings.accent.argb, dark, amoled) }
     val scheme = remember(colors) {
         if (dark) {
             darkColorScheme(

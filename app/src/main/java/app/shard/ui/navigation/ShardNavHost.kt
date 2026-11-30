@@ -1,45 +1,46 @@
 package app.shard.ui.navigation
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import app.shard.AppContainer
 import app.shard.data.AppSettings
+import app.shard.data.ProjectPreview
+import app.shard.data.Source
 import app.shard.ui.MainScreen
+import app.shard.ui.ai.AiScreen
+import app.shard.ui.ai.AiViewModel
 import app.shard.ui.project.GalleryScreen
 import app.shard.ui.project.ProjectScreen
 import app.shard.ui.project.ProjectViewModel
+import app.shard.ui.theme.Motion
 import kotlinx.serialization.Serializable
 
 @Serializable
 data object MainRoute
 
 @Serializable
-data class ProjectRoute(val idOrSlug: String)
+data class ProjectRoute(val source: String, val idOrSlug: String)
 
 @Serializable
-data class GalleryRoute(val projectId: String, val index: Int)
+data class GalleryRoute(val source: String, val projectId: String, val index: Int)
 
-private val slideSpring = spring(dampingRatio = 0.9f, stiffness = 380f, visibilityThreshold = IntOffset(1, 1))
+@Serializable
+data object AiRoute
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ShardNavHost(
     container: AppContainer,
@@ -48,69 +49,93 @@ fun ShardNavHost(
     onDeepLinkHandled: () -> Unit,
 ) {
     val nav = rememberNavController()
+    // Scoped to the activity so the conversation survives leaving Shard AI.
+    val ai = viewModel {
+        AiViewModel(
+            settings = container.aiSettings,
+            toolbox = container.aiToolbox,
+            http = container.aiHttp,
+            json = container.json,
+            curseForgeConnected = { container.accounts.curseForgeKey.value != null },
+        )
+    }
 
     LaunchedEffect(deepLink) {
         if (deepLink != null) {
-            nav.navigate(ProjectRoute(deepLink))
+            nav.navigate(ProjectRoute(Source.Modrinth.id, deepLink))
             onDeepLinkHandled()
         }
     }
 
-    SharedTransitionLayout {
-        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-            NavHost(
-                navController = nav,
-                startDestination = MainRoute,
-                enterTransition = { fadeIn(tween(240)) + slideInHorizontally(slideSpring) { it / 6 } },
-                exitTransition = { fadeOut(tween(200)) + scaleOut(tween(300), targetScale = 0.96f) },
-                popEnterTransition = { fadeIn(tween(240)) + scaleIn(tween(300), initialScale = 0.96f) },
-                popExitTransition = { fadeOut(tween(200)) + slideOutHorizontally(slideSpring) { it / 6 } },
-            ) {
-                composable<MainRoute> {
-                    CompositionLocalProvider(LocalNavAnimatedScope provides this) {
-                        MainScreen(
-                            container = container,
-                            settings = settings,
-                            onOpenProject = { preview ->
-                                container.repository.rememberPreview(preview)
-                                nav.navigateOnce(ProjectRoute(preview.slug))
-                            },
-                        )
-                    }
-                }
-                composable<ProjectRoute> { entry ->
-                    val route = entry.toRoute<ProjectRoute>()
-                    val vm = viewModel {
-                        ProjectViewModel(route.idOrSlug, container.repository, container.library, container.downloader)
-                    }
-                    CompositionLocalProvider(LocalNavAnimatedScope provides this) {
-                        ProjectScreen(
-                            viewModel = vm,
-                            onBack = dropUnlessResumed { nav.popBackStack() },
-                            onOpenProject = { slug -> nav.navigateOnce(ProjectRoute(slug)) },
-                            onOpenGallery = { id, index -> nav.navigateOnce(GalleryRoute(id, index)) },
-                        )
-                    }
-                }
-                composable<GalleryRoute>(
-                    enterTransition = { fadeIn(tween(220)) + scaleIn(tween(320), initialScale = 0.92f) },
-                    popExitTransition = { fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 0.92f) },
-                ) { entry ->
-                    val route = entry.toRoute<GalleryRoute>()
-                    GalleryScreen(
-                        projectId = route.projectId,
-                        startIndex = route.index,
-                        repository = container.repository,
-                        onBack = dropUnlessResumed { nav.popBackStack() },
-                    )
-                }
+    fun openProject(preview: ProjectPreview) {
+        container.repository.rememberPreview(preview)
+        nav.navigateOnce(ProjectRoute(preview.source.id, preview.id))
+    }
+
+    fun openAi(context: ProjectPreview?) {
+        ai.setContext(context)
+        nav.navigateOnce(AiRoute)
+    }
+
+    NavHost(
+        navController = nav,
+        startDestination = MainRoute,
+        // Shared-axis motion: a short slide with a fade, eased, no scaling of whole screens.
+        enterTransition = { slideInHorizontally(Motion.screenSlide) { it / 8 } + fadeIn(Motion.enter(delay = 40)) },
+        exitTransition = { slideOutHorizontally(Motion.screenSlide) { -it / 12 } + fadeOut(Motion.exit(Motion.SHORT)) },
+        popEnterTransition = { slideInHorizontally(Motion.screenSlide) { -it / 12 } + fadeIn(Motion.enter(delay = 40)) },
+        popExitTransition = { slideOutHorizontally(Motion.screenSlide) { it / 8 } + fadeOut(Motion.exit(Motion.SHORT)) },
+    ) {
+        composable<MainRoute> {
+            MainScreen(
+                container = container,
+                settings = settings,
+                onOpenProject = ::openProject,
+                onOpenAi = { openAi(null) },
+            )
+        }
+        composable<ProjectRoute> { entry ->
+            val route = entry.toRoute<ProjectRoute>()
+            val source = Source.fromId(route.source)
+            val vm = viewModel {
+                ProjectViewModel(source, route.idOrSlug, container.repository, container.library, container.downloader, container.accounts)
             }
+            ProjectScreen(
+                viewModel = vm,
+                onBack = dropUnlessResumed { nav.popBackStack() },
+                onOpenProject = ::openProject,
+                onOpenGallery = { s, id, index -> nav.navigateOnce(GalleryRoute(s.id, id, index)) },
+                onAskAi = ::openAi,
+            )
+        }
+        composable<GalleryRoute>(
+            enterTransition = { fadeIn(Motion.enter()) },
+            popExitTransition = { fadeOut(Motion.exit(200)) },
+        ) { entry ->
+            val route = entry.toRoute<GalleryRoute>()
+            GalleryScreen(
+                source = Source.fromId(route.source),
+                projectId = route.projectId,
+                startIndex = route.index,
+                repository = container.repository,
+                onBack = dropUnlessResumed { nav.popBackStack() },
+            )
+        }
+        composable<AiRoute>(
+            enterTransition = { slideInVertically(Motion.screenSlide) { it / 10 } + fadeIn(Motion.enter(delay = 40)) },
+            popExitTransition = { slideOutVertically(Motion.screenSlide) { it / 10 } + fadeOut(Motion.exit(Motion.SHORT)) },
+        ) {
+            AiScreen(
+                viewModel = ai,
+                onBack = dropUnlessResumed { nav.popBackStack() },
+                onOpenProject = ::openProject,
+            )
         }
     }
 }
 
 /** Ignores taps that arrive while a transition is already running (prevents double pushes). */
-private fun androidx.navigation.NavController.navigateOnce(route: Any) {
+private fun NavController.navigateOnce(route: Any) {
     val state = currentBackStackEntry?.lifecycle?.currentState
-    if (state == null || state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) navigate(route)
+    if (state == null || state.isAtLeast(Lifecycle.State.RESUMED)) navigate(route)
 }

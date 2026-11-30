@@ -46,10 +46,11 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.shard.data.ModrinthRepository
-import app.shard.data.api.GalleryImage
-import app.shard.data.api.Project
-import app.shard.ui.components.ShimmerImage
+import app.shard.data.ContentRepository
+import app.shard.data.GalleryItem
+import app.shard.data.ProjectDetail
+import app.shard.data.Source
+import app.shard.ui.components.RemoteImage
 import app.shard.ui.glass.GlassIconButton
 import app.shard.ui.glass.GlassLevel
 import app.shard.ui.glass.GlassScaffold
@@ -62,16 +63,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun GalleryScreen(
+    source: Source,
     projectId: String,
     startIndex: Int,
-    repository: ModrinthRepository,
+    repository: ContentRepository,
     onBack: () -> Unit,
 ) {
-    var project by remember { mutableStateOf<Project?>(repository.cachedProject(projectId)) }
-    LaunchedEffect(projectId) {
-        if (project == null) project = runCatching { repository.project(projectId) }.getOrNull()
+    var project by remember { mutableStateOf<ProjectDetail?>(repository.cachedProject(source, projectId)) }
+    LaunchedEffect(source, projectId) {
+        if (project == null) project = runCatching { repository.project(source, projectId) }.getOrNull()
     }
-    val images = remember(project) { project?.gallery?.sortedBy { it.ordering }.orEmpty() }
+    val images = remember(project) { project?.gallery.orEmpty() }
     // Usually the project is cached from the detail screen, so the start page applies immediately.
     val pager = rememberPagerState(initialPage = startIndex.coerceAtLeast(0)) { images.size }
     val colors = Shard.colors
@@ -97,16 +99,16 @@ fun GalleryScreen(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = 1,
-                key = { images[it].url },
+                key = { images[it].fullUrl },
             ) { page ->
-                ZoomableImage(images[page].rawUrl ?: images[page].url)
+                ZoomableImage(images[page].fullUrl, images[page].thumbUrl)
             }
         }
     }
 }
 
 @Composable
-private fun GalleryChrome(images: List<GalleryImage>, page: Int, onBack: () -> Unit) {
+private fun GalleryChrome(images: List<GalleryItem>, page: Int, onBack: () -> Unit) {
     val colors = Shard.colors
     Box(Modifier.fillMaxSize()) {
         Row(
@@ -130,7 +132,7 @@ private fun GalleryChrome(images: List<GalleryImage>, page: Int, onBack: () -> U
             AnimatedContent(
                 targetState = image,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
-                contentKey = { it.url },
+                contentKey = { it.fullUrl },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
                 label = "caption",
             ) { shown ->
@@ -164,7 +166,7 @@ private fun GalleryChrome(images: List<GalleryImage>, page: Int, onBack: () -> U
  * are left alone so the pager can turn pages.
  */
 @Composable
-private fun ZoomableImage(url: String) {
+private fun ZoomableImage(url: String, thumbUrl: String) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
@@ -179,7 +181,7 @@ private fun ZoomableImage(url: String) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val targetOffset = if (target == 1f) Offset.Zero else (center - tap) * (target - 1f)
                     scope.launch {
-                        animate(0f, 1f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)) { t, _ ->
+                        animate(0f, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 420f)) { t, _ ->
                             scale = startScale + (target - startScale) * t
                             offset = startOffset + (targetOffset - startOffset) * t
                         }
@@ -219,6 +221,6 @@ private fun ZoomableImage(url: String) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        ShimmerImage(url, Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
+        RemoteImage(url, Modifier.fillMaxSize(), thumbUrl = thumbUrl, contentScale = ContentScale.Fit)
     }
 }

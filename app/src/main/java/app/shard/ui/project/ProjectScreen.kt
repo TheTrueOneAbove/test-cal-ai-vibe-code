@@ -1,15 +1,12 @@
 package app.shard.ui.project
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,19 +32,27 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,22 +76,22 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.shard.data.ProjectType
-import app.shard.data.api.ModrinthApi
-import app.shard.data.api.Project
-import app.shard.data.api.Version
-import app.shard.data.bannerUrl
+import app.shard.data.ProjectDetail
+import app.shard.data.ProjectPreview
+import app.shard.data.ProjectVersion
+import app.shard.data.Source
 import app.shard.ui.components.EmptyState
 import app.shard.ui.components.ErrorState
 import app.shard.ui.components.InlineRetry
 import app.shard.ui.components.LiteChip
 import app.shard.ui.components.ProjectIcon
+import app.shard.ui.components.RemoteImage
 import app.shard.ui.components.ShardMarkdown
-import app.shard.ui.components.ShimmerImage
 import app.shard.ui.components.SkeletonBlock
 import app.shard.ui.components.TagPill
 import app.shard.ui.glass.GlassButton
@@ -98,12 +103,10 @@ import app.shard.ui.glass.LocalToaster
 import app.shard.ui.glass.ToastHost
 import app.shard.ui.glass.glassCard
 import app.shard.ui.glass.liquidGlass
-import app.shard.ui.navigation.SharedKeys
-import app.shard.ui.navigation.sharedElement
+import app.shard.ui.theme.Motion
 import app.shard.ui.theme.Shard
 import app.shard.ui.theme.vividTint
 import app.shard.util.Format
-import coil3.compose.AsyncImage
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import kotlinx.coroutines.launch
@@ -114,13 +117,17 @@ private enum class ProjectTab(val label: String) { About("About"), Versions("Ver
 fun ProjectScreen(
     viewModel: ProjectViewModel,
     onBack: () -> Unit,
-    onOpenProject: (slug: String) -> Unit,
-    onOpenGallery: (projectId: String, index: Int) -> Unit,
+    onOpenProject: (ProjectPreview) -> Unit,
+    onOpenGallery: (source: Source, projectId: String, index: Int) -> Unit,
+    onAskAi: (ProjectPreview?) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val following by viewModel.following.collectAsStateWithLifecycle()
     val versionDetail by viewModel.versionDetail.collectAsStateWithLifecycle()
+    val filteredVersions by viewModel.filteredVersions.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val toaster = LocalToaster.current
+    val uri = LocalUriHandler.current
     val tint = state.color?.let(::vividTint)
     val project = state.project
 
@@ -130,13 +137,14 @@ fun ProjectScreen(
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = tabs.getOrElse(tabIndex) { ProjectTab.About }
 
-    fun download(version: Version) {
-        val file = version.primaryFile
-        val folder = viewModel.download(version, file)
-        if (folder != null && file != null) {
-            toaster.show("Downloading ${file.filename} to $folder", Icons.Rounded.DownloadDone)
-        } else {
-            toaster.show("Couldn't start the download", Icons.Rounded.Download)
+    fun handle(result: DownloadResult) {
+        when (result) {
+            is DownloadResult.Started -> toaster.show("Downloading ${result.filename} to ${result.folder}", Icons.Rounded.DownloadDone)
+            is DownloadResult.OpenInBrowser -> {
+                toaster.show(result.reason, Icons.AutoMirrored.Rounded.OpenInNew)
+                runCatching { uri.openUri(result.url) }
+            }
+            DownloadResult.Failed -> toaster.show("Couldn't start the download", Icons.Rounded.Download)
         }
     }
 
@@ -158,43 +166,58 @@ fun ProjectScreen(
                         )
                     }
                 },
-                shareUrl = project?.let { "${ModrinthApi.SITE_URL}/${ProjectType.fromApi(it.projectType).sitePath}/${it.slug}" },
+                shareUrl = project?.webUrl,
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.AutoAwesome,
+                contentDescription = "Ask Shard AI about this project",
+                onClick = { onAskAi(viewModel.currentPreview()) },
+                size = 54.dp,
+                iconTint = Shard.colors.accentContent,
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 18.dp),
             )
             VersionSheet(
                 detail = versionDetail,
+                downloadsBlocked = project?.downloadsBlockedReason != null,
                 onDismiss = viewModel::closeVersion,
-                onDownload = { version, file ->
-                    val folder = viewModel.download(version, file)
-                    toaster.show(
-                        if (folder != null) "Downloading ${file.filename} to $folder" else "Couldn't start the download",
-                        Icons.Rounded.DownloadDone,
-                    )
-                },
-                onOpenProject = { slug ->
+                onDownload = { version, file -> handle(viewModel.download(version, file)) },
+                onOpenProject = { preview ->
                     viewModel.closeVersion()
-                    onOpenProject(slug)
+                    onOpenProject(preview)
                 },
             )
-            ToastHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp))
+            ToastHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 86.dp))
         },
     ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 32.dp),
+            contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp),
         ) {
+            val banner = project?.bannerUrl ?: state.preview?.bannerUrl
             item(key = "hero", contentType = "hero") {
-                Hero(bannerUrl = project?.bannerUrl ?: state.preview?.bannerUrl, listState = listState)
+                Hero(bannerUrl = banner, thumbUrl = project?.bannerThumbUrl ?: state.preview?.bannerUrl, listState = listState)
             }
             item(key = "header", contentType = "header") {
-                Header(state = state, modifier = Modifier.pullUp(if ((project?.bannerUrl ?: state.preview?.bannerUrl) != null) 52.dp else 0.dp))
+                Header(state = state, modifier = Modifier.pullUp(if (banner != null) 52.dp else 0.dp))
             }
             item(key = "actions", contentType = "actions") {
                 Actions(
                     state = state,
+                    following = following,
                     onDownload = {
                         val v = viewModel.suggestedVersion()
                         if (v != null) viewModel.openVersion(v) else tabIndex = tabs.indexOf(ProjectTab.Versions)
+                    },
+                    onToggleFollow = {
+                        viewModel.toggleFollow { result ->
+                            result.onSuccess { now ->
+                                toaster.show(
+                                    if (now) "Following on Modrinth" else "Unfollowed on Modrinth",
+                                    if (now) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                                )
+                            }.onFailure { toaster.show(it.message ?: "Couldn't update following") }
+                        }
                     },
                 )
             }
@@ -212,15 +235,28 @@ fun ProjectScreen(
                 }
                 project == null -> item(key = "loading") { BodySkeleton() }
                 else -> when (tab) {
-                    ProjectTab.About -> item(key = "about") { About(project) }
-                    ProjectTab.Versions -> versionItems(viewModel, state, onOpen = viewModel::openVersion, onDownload = ::download)
-                    ProjectTab.Gallery -> galleryItems(project, onOpen = { onOpenGallery(project.id, it) })
-                    ProjectTab.Details -> item(key = "details") { Details(project, state) }
+                    ProjectTab.About -> aboutItems(project, state.bodyChunks)
+                    ProjectTab.Versions -> versionItems(
+                        viewModel = viewModel,
+                        state = state,
+                        versions = filteredVersions,
+                        onOpen = viewModel::openVersion,
+                        onDownload = { handle(viewModel.download(it)) },
+                    )
+                    ProjectTab.Gallery -> galleryItems(project, onOpen = { onOpenGallery(project.source, project.id, it) })
+                    ProjectTab.Details -> item(key = "details") {
+                        Details(project, state, fadeInModifier())
+                    }
                 }
             }
         }
     }
 }
+
+/** Tab content fades in when switching tabs; nothing slides. */
+@Composable
+private fun LazyItemScope.fadeInModifier(): Modifier =
+    Modifier.animateItem(fadeInSpec = Motion.enter(), placementSpec = null, fadeOutSpec = null)
 
 /** Pulls an item up by [amount] so it overlaps the item above (used for the icon over the banner). */
 private fun Modifier.pullUp(amount: Dp): Modifier = layout { measurable, constraints ->
@@ -230,7 +266,7 @@ private fun Modifier.pullUp(amount: Dp): Modifier = layout { measurable, constra
 }
 
 @Composable
-private fun Hero(bannerUrl: String?, listState: LazyListState) {
+private fun Hero(bannerUrl: String?, thumbUrl: String?, listState: LazyListState) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     if (bannerUrl == null) {
         Spacer(Modifier.height(top + 68.dp))
@@ -256,12 +292,7 @@ private fun Hero(bannerUrl: String?, listState: LazyListState) {
                 )
             },
     ) {
-        AsyncImage(
-            model = bannerUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        RemoteImage(url = bannerUrl, thumbUrl = thumbUrl, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -270,36 +301,33 @@ private fun Hero(bannerUrl: String?, listState: LazyListState) {
 private fun Header(state: ProjectState, modifier: Modifier = Modifier) {
     val colors = Shard.colors
     val project = state.project
-    val preview = state.preview
-    val id = state.projectId
     Column(modifier.padding(horizontal = 20.dp)) {
-        ProjectIcon(
-            url = state.iconUrl,
-            size = 96.dp,
-            color = state.color,
-            modifier = if (id != null) Modifier.sharedElement(SharedKeys.icon(id)) else Modifier,
-        )
+        ProjectIcon(url = state.iconUrl, size = 96.dp, color = state.color)
         Spacer(Modifier.height(14.dp))
         Text(state.title, style = MaterialTheme.typography.headlineMedium, color = colors.textPrimary)
         val author = state.author
-        if (!author.isNullOrBlank()) {
-            Text("by $author", style = MaterialTheme.typography.bodyMedium, color = colors.textTertiary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!author.isNullOrBlank()) {
+                Text("by $author", style = MaterialTheme.typography.bodyMedium, color = colors.textTertiary)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (state.source != Source.Modrinth) TagPill(state.source.label, tint = colors.accentContent)
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            project?.description ?: preview?.description.orEmpty(),
+            project?.description ?: state.preview?.description.orEmpty(),
             style = MaterialTheme.typography.bodyLarge,
             color = colors.textSecondary,
         )
         val tags = remember(project) {
-            project?.let { (it.loaders + it.categories).distinct() } ?: emptyList()
+            project?.let { p -> (p.loaders.map(Format::tag) + p.categories).distinct() } ?: emptyList()
         }
         if (tags.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
+            val loaderLabels = remember(project) { project?.loaders?.map(Format::tag)?.toSet().orEmpty() }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val loaders = project?.loaders.orEmpty()
                 tags.forEach { tag ->
-                    TagPill(Format.tag(tag), tint = if (tag in loaders) colors.accentContent else Color.Unspecified)
+                    TagPill(tag, tint = if (tag in loaderLabels) colors.accentContent else Color.Unspecified)
                 }
             }
         }
@@ -307,7 +335,7 @@ private fun Header(state: ProjectState, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Actions(state: ProjectState, onDownload: () -> Unit) {
+private fun Actions(state: ProjectState, following: Boolean?, onDownload: () -> Unit, onToggleFollow: () -> Unit) {
     val colors = Shard.colors
     val project = state.project
     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -318,7 +346,8 @@ private fun Actions(state: ProjectState, onDownload: () -> Unit) {
                 .padding(vertical = 14.dp),
         ) {
             StatCell(Format.compact(project?.downloads ?: state.preview?.downloads ?: 0), "Downloads", Modifier.weight(1f))
-            StatCell(Format.compact(project?.followers ?: state.preview?.follows ?: 0), "Followers", Modifier.weight(1f))
+            val followers = project?.followers ?: state.preview?.follows
+            if (followers != null) StatCell(Format.compact(followers), "Followers", Modifier.weight(1f))
             StatCell(
                 project?.updated?.let { Format.timeAgo(it).removeSuffix(" ago") } ?: "—",
                 "Updated",
@@ -326,15 +355,31 @@ private fun Actions(state: ProjectState, onDownload: () -> Unit) {
             )
         }
         Spacer(Modifier.height(12.dp))
-        GlassButton(
-            text = if (state.versions == null && project != null) "Loading versions…" else "Download",
-            onClick = onDownload,
-            icon = Icons.Rounded.Download,
-            accent = true,
-            height = 52.dp,
-            enabled = project != null,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val blocked = project?.downloadsBlockedReason != null
+            GlassButton(
+                text = when {
+                    blocked -> "Download on ${state.source.label}"
+                    state.versions == null && project != null -> "Loading versions…"
+                    else -> "Download"
+                },
+                onClick = onDownload,
+                icon = if (blocked) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.Download,
+                accent = true,
+                height = 52.dp,
+                enabled = project != null,
+                modifier = Modifier.weight(1f),
+            )
+            if (following != null) {
+                Spacer(Modifier.width(10.dp))
+                GlassButton(
+                    text = if (following) "Following" else "Follow",
+                    onClick = onToggleFollow,
+                    icon = if (following) Icons.Rounded.Check else Icons.Rounded.NotificationsNone,
+                    height = 52.dp,
+                )
+            }
+        }
     }
 }
 
@@ -354,20 +399,24 @@ private fun BodySkeleton() {
     }
 }
 
-@Composable
-private fun About(project: Project) {
-    val colors = Shard.colors
-    Box(
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth()
-            .glassCard(colors, RoundedRectangle(26.dp))
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-    ) {
-        if (project.body.isBlank()) {
-            Text(project.description, style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
-        } else {
-            ShardMarkdown(project.body)
+/** The description, one lazy item per chunk so long pages scroll smoothly. */
+private fun LazyListScope.aboutItems(project: ProjectDetail, chunks: List<String>?) {
+    when {
+        chunks == null -> item(key = "about-loading") { BodySkeleton() }
+        chunks.isEmpty() -> item(key = "about-empty") {
+            Text(
+                project.description,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Shard.colors.textSecondary,
+                modifier = fadeInModifier().padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        }
+        else -> itemsIndexed(chunks, key = { i, _ -> "about-$i" }, contentType = { _, _ -> "markdown" }) { _, chunk ->
+            ShardMarkdown(
+                source = chunk,
+                clean = false,
+                modifier = fadeInModifier().padding(horizontal = 20.dp, vertical = 4.dp),
+            )
         }
     }
 }
@@ -375,14 +424,15 @@ private fun About(project: Project) {
 private fun LazyListScope.versionItems(
     viewModel: ProjectViewModel,
     state: ProjectState,
-    onOpen: (Version) -> Unit,
-    onDownload: (Version) -> Unit,
+    versions: List<ProjectVersion>,
+    onOpen: (ProjectVersion) -> Unit,
+    onDownload: (ProjectVersion) -> Unit,
 ) {
     val project = state.project ?: return
     item(key = "version-filters", contentType = "filters") {
         val filter by viewModel.filter.collectAsStateWithLifecycle()
         val gameVersions = remember(project) { viewModel.gameVersionOptions(project) }
-        Column(Modifier.padding(vertical = 6.dp)) {
+        Column(fadeInModifier().padding(vertical = 6.dp)) {
             if (project.loaders.size > 1) {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { LiteChip("All loaders", filter.loader == null, onClick = { viewModel.setLoaderFilter(null) }) }
@@ -408,47 +458,29 @@ private fun LazyListScope.versionItems(
     }
     when {
         state.versions == null && state.versionsError != null -> item(key = "versions-error") {
-            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            Box(fadeInModifier().fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                 InlineRetry(state.versionsError, onRetry = viewModel::retryVersions)
             }
         }
         state.versions == null -> items(5, key = { "version-skeleton-$it" }) {
             SkeletonBlock(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth().height(76.dp), corner = 22.dp)
         }
-        else -> item(key = "versions", contentType = "versions") {
-            // Nested in one item so filtering animates as a whole instead of re-keying hundreds of rows.
-            val versions by viewModel.filteredVersions.collectAsStateWithLifecycle()
-            AnimatedContent(
-                targetState = versions,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                contentKey = { list -> list.size to list.firstOrNull()?.id },
-                label = "versions",
-            ) { list ->
-                if (list.isEmpty()) {
-                    EmptyState(
-                        icon = Icons.Rounded.Inventory2,
-                        title = "No matching versions",
-                        message = "Try another loader or game version.",
-                        modifier = Modifier.padding(16.dp),
-                    )
-                } else {
-                    VersionList(list, onOpen = onOpen, onDownload = onDownload)
-                }
-            }
+        versions.isEmpty() -> item(key = "versions-empty") {
+            EmptyState(
+                icon = Icons.Rounded.Inventory2,
+                title = "No matching versions",
+                message = "Try another loader or game version.",
+                modifier = fadeInModifier().padding(16.dp),
+            )
         }
-    }
-}
-
-@Composable
-private fun VersionList(versions: List<Version>, onOpen: (Version) -> Unit, onDownload: (Version) -> Unit) {
-    // Render progressively: long version histories (hundreds of entries) stay smooth.
-    var shown by rememberSaveable(versions.size) { mutableIntStateOf(30) }
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        versions.take(shown).forEach { v -> VersionRow(v, onClick = { onOpen(v) }, onDownload = { onDownload(v) }) }
-        if (versions.size > shown) {
-            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                LiteChip("Show ${minOf(50, versions.size - shown)} more of ${versions.size - shown}", false, onClick = { shown += 50 })
-            }
+        // One lazy row per version: hundreds of versions scroll as smoothly as ten.
+        else -> items(versions, key = { "version-${it.id}" }, contentType = { "version" }) { v ->
+            VersionRow(
+                version = v,
+                onClick = { onOpen(v) },
+                onDownload = { onDownload(v) },
+                modifier = fadeInModifier().padding(horizontal = 16.dp, vertical = 5.dp),
+            )
         }
     }
 }
@@ -472,17 +504,17 @@ fun VersionTypeBadge(type: String, size: Dp = 38.dp) {
 }
 
 @Composable
-private fun VersionRow(version: Version, onClick: () -> Unit, onDownload: () -> Unit) {
+private fun VersionRow(version: ProjectVersion, onClick: () -> Unit, onDownload: () -> Unit, modifier: Modifier = Modifier) {
     val colors = Shard.colors
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .glassCard(colors, RoundedRectangle(22.dp))
             .clickable(onClick = onClick)
             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        VersionTypeBadge(version.versionType)
+        VersionTypeBadge(version.type)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(version.name, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -516,17 +548,16 @@ private fun VersionRow(version: Version, onClick: () -> Unit, onDownload: () -> 
                     .background(colors.accent.copy(alpha = 0.18f), Capsule()),
                 contentAlignment = Alignment.Center,
             ) {
-                androidx.compose.material3.Icon(Icons.Rounded.Download, "Download", tint = colors.accentContent, modifier = Modifier.size(19.dp))
+                Icon(Icons.Rounded.Download, "Download", tint = colors.accentContent, modifier = Modifier.size(19.dp))
             }
         }
     }
 }
 
-private fun LazyListScope.galleryItems(project: Project, onOpen: (Int) -> Unit) {
-    val images = project.gallery.sortedBy { it.ordering }
-    items(images.chunked(2).withIndex().toList(), key = { "gallery-${it.index}" }) { (row, pair) ->
+private fun LazyListScope.galleryItems(project: ProjectDetail, onOpen: (Int) -> Unit) {
+    items(project.gallery.chunked(2).withIndex().toList(), key = { "gallery-${it.index}" }) { (row, pair) ->
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+            fadeInModifier().padding(horizontal = 16.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             pair.forEachIndexed { i, image ->
@@ -537,7 +568,7 @@ private fun LazyListScope.galleryItems(project: Project, onOpen: (Int) -> Unit) 
                         .glassCard(Shard.colors, RoundedRectangle(20.dp))
                         .clickable { onOpen(index) },
                 ) {
-                    ShimmerImage(image.url, Modifier.fillMaxWidth().aspectRatio(16f / 10f))
+                    RemoteImage(image.thumbUrl, Modifier.fillMaxWidth().aspectRatio(16f / 10f))
                     if (!image.title.isNullOrBlank()) {
                         Text(
                             image.title,
@@ -555,9 +586,7 @@ private fun LazyListScope.galleryItems(project: Project, onOpen: (Int) -> Unit) 
     }
 }
 
-/**
- * Floating glass toolbar. A compact title capsule fades in once the header has scrolled away.
- */
+/** Floating glass toolbar. A compact title capsule fades in once the header has scrolled away. */
 @Composable
 private fun ProjectTopBar(
     title: String,
@@ -588,8 +617,8 @@ private fun ProjectTopBar(
         Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = collapsed && title.isNotEmpty(),
-                enter = fadeIn() + scaleIn(spring(dampingRatio = 0.7f, stiffness = 500f), initialScale = 0.8f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                enter = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.9f),
+                exit = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.92f),
             ) {
                 Row(
                     Modifier
@@ -612,8 +641,8 @@ private fun ProjectTopBar(
             onClick = {
                 haptics.performHapticFeedback(if (saved) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                 scope.launch {
-                    heartScale.snapTo(0.7f)
-                    heartScale.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 500f))
+                    heartScale.snapTo(0.82f)
+                    heartScale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 600f))
                 }
                 onToggleSaved()
             },

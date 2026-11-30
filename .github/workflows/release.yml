@@ -96,15 +96,16 @@ jobs:
           prerelease: false
           files: ${{ steps.prepare_artifact.outputs.apk_path }}
           body: |
-            ### Shard — an unofficial Modrinth client for Android
+            ### Shard — an unofficial Modrinth & CurseForge client for Android
 
             **APK Download:** [Shard-Android.apk](https://github.com/${{ github.repository }}/releases/download/${{ steps.prepare_artifact.outputs.release_tag }}/Shard-Android.apk)
 
-            - Browse and search mods, modpacks, resource packs, shaders, data packs and plugins
-            - Filters for loader, game version and category; five sort orders
+            - Browse and search Modrinth and CurseForge (CurseForge needs a free API key)
+            - Filters for loader, game version and category; per-platform sorting
             - Project pages with descriptions, versions, changelogs, dependencies and galleries
             - One-tap downloads to Downloads/Shard
-            - Save projects to your library
-            - Liquid glass UI: real-time blur, lens refraction and specular highlights (Android 13+)
+            - Library with saved projects, plus Modrinth follows when signed in
+            - Shard AI: bring any AI API key (Claude, OpenAI, Gemini, OpenRouter and more)
+            - Liquid glass UI with Light, Dark and AMOLED themes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
