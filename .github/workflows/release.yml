@@ -1,4 +1,4 @@
-name: Build & Release GSR for Minecraft
+name: Build & Release Dih Client
 
 on:
   push:
@@ -45,13 +45,13 @@ jobs:
       - name: Collect artifacts
         run: |
           mkdir -p dist
-          cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)" dist/GSR-for-Minecraft.apk
+          cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)" dist/Dih-Client.apk
           cp core/build/libs/mcpe-gsr-cli.jar dist/mcpe-gsr-cli.jar
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: gsr-for-minecraft
+          name: dih-client
           path: dist/
 
   release:
@@ -66,7 +66,7 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          name: gsr-for-minecraft
+          name: dih-client
           path: dist
 
       - name: Determine tag
@@ -84,14 +84,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: GSR for Minecraft ${{ steps.tag.outputs.tag }}
+          name: Dih Client ${{ steps.tag.outputs.tag }}
           files: |
-            dist/GSR-for-Minecraft.apk
+            dist/Dih-Client.apk
             dist/mcpe-gsr-cli.jar
           body: |
-            ### Snapdragon GSR for Minecraft Bedrock
+            ### Dih Client — Minecraft Bedrock client
 
-            - **GSR-for-Minecraft.apk** — Android app: reads your installed Minecraft's upscaler,
+            - **Dih-Client.apk** — Dih Client for Android. GSR feature: reads your installed Minecraft's upscaler,
               swaps in Qualcomm Snapdragon Game Super Resolution and builds an importable `.mcpack`.
             - **mcpe-gsr-cli.jar** — the same patcher for PC: `java -jar mcpe-gsr-cli.jar <apk|Upscaling.material.bin> out.mcpack`
 

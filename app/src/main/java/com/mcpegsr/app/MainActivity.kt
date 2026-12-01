@@ -119,9 +119,9 @@ private fun GsrScreen(vm: GsrViewModel) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Snapdragon GSR", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text("Dih Client", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
         Text(
-            "Adds Qualcomm's Game Super Resolution upscaler to Minecraft Bedrock (Vibrant Visuals). " +
+            "Minecraft Bedrock client. Feature: Snapdragon GSR, Qualcomm's Game Super Resolution upscaler for Vibrant Visuals. " +
                 "Render the world at a lower resolution for more FPS and let GSR rebuild sharp edges.",
             color = Color(0xFFB8C2CC),
         )

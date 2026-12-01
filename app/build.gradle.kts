@@ -8,7 +8,7 @@ android {
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.mcpegsr.app"
+    applicationId = "com.dihclient.app"
     minSdk = 26
     targetSdk = 36
     versionCode = 2

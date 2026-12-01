@@ -1,6 +1,6 @@
 {
-  "name": "GSR for Minecraft",
-  "description": "Adds Qualcomm Snapdragon Game Super Resolution to Minecraft Bedrock's Vibrant Visuals upscaler: patches the game's Upscaling material on-device and builds an importable .mcpack.",
+  "name": "Dih Client",
+  "description": "Minecraft Bedrock client. Adds Qualcomm Snapdragon Game Super Resolution to Minecraft Bedrock's Vibrant Visuals upscaler: patches the game's Upscaling material on-device and builds an importable .mcpack.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

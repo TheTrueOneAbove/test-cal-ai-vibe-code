@@ -65,7 +65,7 @@ object McpackWriter {
             |    }
             |  ],
             |  "metadata": {
-            |    "authors": ["MCPE GSR"]
+            |    "authors": ["Dih Client"]
             |  }
             |}
             |""".trimMargin()

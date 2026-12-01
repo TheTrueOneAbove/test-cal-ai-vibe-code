@@ -1,6 +1,7 @@
-# Snapdragon GSR for Minecraft (Bedrock / MCPE)
+# Dih Client
 
-An Android app that adds **Qualcomm Snapdragon™ Game Super Resolution (SGSR)** to Minecraft Bedrock
+A Minecraft Bedrock (MCPE) client for Android. Its first feature,
+**Snapdragon GSR**, adds **Qualcomm Snapdragon™ Game Super Resolution (SGSR)** to Minecraft Bedrock
 Edition's Vibrant Visuals renderer. Minecraft renders the 3D world at a lower resolution (more FPS,
 less heat and battery), and GSR upscales it to your screen's resolution with sharp edges.
 
@@ -71,7 +72,7 @@ are unchanged. The Bedrock integration adds:
 
 ## Using the app
 
-1. Install the APK from the latest GitHub Release, or from the Actions build artifact.
+1. Install the APK from the latest GitHub Release (`Dih-Client.apk`), or from the Actions build artifact.
 2. **1 · Game file**: tap *Use installed game*, or *Pick APK / file* for a patched client or an
    extracted `Upscaling.material.bin`.
 3. **2 · GSR settings**:
