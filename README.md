@@ -85,6 +85,17 @@ are unchanged. The Bedrock integration adds:
    **Settings → Video**, enable Vibrant Visuals, set **Upscaling: TAAU**, and lower the resolution slider
    (50–75%).
 
+## Troubleshooting
+
+- **"Import failed" / pack does not load (v1.0.0 only).** v1.0.0 wrote pack versions such as
+  `[1, 0, 481617]`, but Minecraft only accepts version numbers up to 65535, so it rejected the
+  manifest. Update to v1.0.1 or newer and rebuild the pack.
+- **Import does not start.** Tap *Save…* and open the saved `.mcpack` from your Files app.
+- **Pack loads but nothing changes.** Check that you're using a shader-loader client, Vibrant Visuals
+  is on, and *Upscaling* is set to *TAAU*. *Split screen* makes the effect obvious.
+- **Anything else.** Turn on *Settings → Creator → Content Log GUI* in Minecraft and include the
+  messages it shows when you report the problem.
+
 ## Desktop CLI
 
 The same patcher is available as a jar (`mcpe-gsr-cli.jar` in Releases, or `./gradlew :core:cliJar`):

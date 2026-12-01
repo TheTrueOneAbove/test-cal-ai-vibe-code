@@ -1,6 +1,7 @@
 package com.mcpegsr.app
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -311,7 +312,8 @@ private fun HowToCard() = Section("How to use it in Minecraft") {
     val steps = listOf(
         "Minecraft only loads custom shaders (.material.bin) with a shader loader: a MaterialBinLoader-patched " +
             "Minecraft / launcher on Android, or BetterRenderDragon on Windows. Vanilla Minecraft ignores them.",
-        "Tap Import (or open the .mcpack from your files) and activate \"$PACK\" in Settings → Global Resources.",
+        "Tap Import and activate \"$PACK\" in Settings → Global Resources. If the import does not start, " +
+            "tap Save… and open the saved .mcpack from your Files app.",
         "Settings → Video: turn on Vibrant Visuals, set Upscaling to TAAU (GSR replaces the TAAU upscaler).",
         "Lower the resolution / render scale slider (50–75%) to gain FPS. GSR does the upscaling.",
         "Turn on Split screen above and rebuild to compare bilinear (left) and GSR (right) in game.",
@@ -332,9 +334,12 @@ private fun packUri(context: Context, file: File): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
 private fun openInMinecraft(context: Context, file: File) {
+    val uri = packUri(context, file)
     val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(packUri(context, file), "application/octet-stream")
+        .setDataAndType(uri, "application/octet-stream")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // ClipData carries the read grant through the chooser as well
+    intent.clipData = ClipData.newRawUri(file.name, uri)
     try {
         context.startActivity(Intent(intent).setPackage(MinecraftLocator.PACKAGE))
     } catch (_: ActivityNotFoundException) {
@@ -347,10 +352,12 @@ private fun openInMinecraft(context: Context, file: File) {
 }
 
 private fun share(context: Context, file: File) {
+    val uri = packUri(context, file)
     val intent = Intent(Intent.ACTION_SEND)
         .setType("application/octet-stream")
-        .putExtra(Intent.EXTRA_STREAM, packUri(context, file))
+        .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    intent.clipData = ClipData.newRawUri(file.name, uri)
     context.startActivity(Intent.createChooser(intent, "Share GSR pack"))
 }
 

@@ -12,6 +12,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 class GsrPatcherTest {
@@ -133,24 +134,74 @@ class GsrPatcherTest {
     @Test
     fun mcpackContainsManifestAndMaterial() {
         val result = GsrPatcher.patch(MaterialFixture.build(), GsrConfig(temporal = false, debugSplit = true))
-        val pack = McpackWriter.write(result.patched, GsrConfig(temporal = false, debugSplit = true), 42, "1.26.66")
-        val entries = HashMap<String, ByteArray>()
+        val pack = McpackWriter.write(
+            result.patched, GsrConfig(temporal = false, debugSplit = true), intArrayOf(1, 334, 42), "1.26.66"
+        )
+        val entries = LinkedHashMap<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(pack)).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
+                assertEquals("${e.name} must be stored", ZipEntry.STORED, e.method)
                 entries[e.name] = zip.readBytes()
             }
         }
-        assertEquals(setOf("manifest.json", "renderer/materials/Upscaling.material.bin", "pack_icon.png", "LICENSE-SGSR.txt"), entries.keys)
+        assertEquals(
+            listOf(
+                "manifest.json", "pack_icon.png", "LICENSE-SGSR.txt",
+                "renderer/", "renderer/materials/", "renderer/materials/Upscaling.material.bin",
+            ),
+            entries.keys.toList(),
+        )
         assertArrayEquals(result.patched, entries["renderer/materials/Upscaling.material.bin"])
         val manifest = JSONObject(String(entries["manifest.json"]!!))
         assertEquals(2, manifest.getInt("format_version"))
         val header = manifest.getJSONObject("header")
         assertEquals(McpackWriter.PACK_UUID, header.getString("uuid"))
-        assertEquals(42, header.getJSONArray("version").getInt(2))
+        assertEquals(listOf(1, 334, 42), (0 until 3).map { header.getJSONArray("version").getInt(it) })
         assertTrue(header.getString("description").contains("split screen"))
-        assertEquals("resources", manifest.getJSONArray("modules").getJSONObject(0).getString("type"))
+        val module = manifest.getJSONArray("modules").getJSONObject(0)
+        assertEquals("resources", module.getString("type"))
+        assertEquals(header.getJSONArray("version").toString(), module.getJSONArray("version").toString())
+
+        // every local file header carries its sizes (general purpose bit 3 = data descriptor is off)
+        var headers = 0
+        var i = 0
+        while (i + 4 <= pack.size) {
+            if (pack[i] == 0x50.toByte() && pack[i + 1] == 0x4B.toByte() && pack[i + 2] == 3.toByte() && pack[i + 3] == 4.toByte()) {
+                val flags = (pack[i + 6].toInt() and 0xFF) or ((pack[i + 7].toInt() and 0xFF) shl 8)
+                assertEquals("data descriptor flag set in local header at $i", 0, flags and 0x8)
+                headers++
+            }
+            i++
+        }
+        assertTrue(headers >= entries.size)
     }
+
+    @Test
+    fun packVersionFitsMinecraftLimitsAndGrows() {
+        val jan2026 = 1_767_225_600_000L
+        val samples = listOf(jan2026, jan2026 + 1_999, jan2026 + 2_000, jan2026 + 86_399_000, jan2026 + 86_400_000,
+            1_796_083_200_000L /* 2026-12-01 */, 4_102_444_800_000L /* 2100-01-01 */, 0L)
+        for (t in samples) {
+            val v = McpackWriter.timeBasedVersion(t)
+            assertEquals(3, v.size)
+            assertTrue("$t -> ${v.toList()}", v.all { it in 0..McpackWriter.MAX_VERSION_PART })
+        }
+        // strictly increasing for builds 2 s apart, across a day boundary too
+        var prev = McpackWriter.timeBasedVersion(jan2026 + 86_390_000)
+        for (step in 1..20) {
+            val next = McpackWriter.timeBasedVersion(jan2026 + 86_390_000 + step * 2_000L)
+            assertTrue("${prev.toList()} < ${next.toList()}", compareVersions(prev, next) < 0)
+            prev = next
+        }
+        // the version that broke v1.0.0 must now be rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            McpackWriter.write(ByteArray(0), GsrConfig(), intArrayOf(1, 0, 481_617), null)
+        }
+    }
+
+    private fun compareVersions(a: IntArray, b: IntArray): Int =
+        a.indices.map { a[it].compareTo(b[it]) }.firstOrNull { it != 0 } ?: 0
 
     @Test
     fun findsMaterialInsideApk() {
