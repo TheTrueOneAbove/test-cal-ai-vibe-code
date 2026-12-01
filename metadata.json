@@ -1,10 +1,6 @@
 {
-  "name": "Cal AI",
-  "description": "AI-powered calorie and macronutrient tracker with CameraX food scanning, natural language meal logging, and offline Room database history.",
-  "requestFramePermissions": [
-    "android.permission.CAMERA"
-  ],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "name": "GSR for Minecraft",
+  "description": "Adds Qualcomm Snapdragon Game Super Resolution to Minecraft Bedrock's Vibrant Visuals upscaler: patches the game's Upscaling material on-device and builds an importable .mcpack.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
 }

@@ -1,36 +1,29 @@
-name: Build & Publish Release APK
+name: Build & Release GSR for Minecraft
 
 on:
   push:
     tags:
       - 'v*'
     branches:
-      - main
-      - master
+      - '**'
+  pull_request:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v1.0.0). Leave empty to only build.'
         required: false
-        default: 'v1.0.0'
-      release_title:
-        description: 'Release Title'
-        required: false
-        default: 'Cal AI v1.0.0 - Production Release'
+        default: ''
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build APK and Create GitHub Release
+  build:
+    name: Test and build APK + CLI
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -41,67 +34,68 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Environment & Keystore
+      - name: Install glslang (shader compile tests)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
+
+      - name: Test patcher and build
         run: |
-          # Ensure .env exists from template
-          if [ ! -f .env ]; then
-            cp .env.example .env
-          fi
-          
-          # Restore debug keystore from base64 if present
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          fi
-          
           chmod +x gradlew
+          ./gradlew :core:test :core:cliJar :app:assembleDebug --no-daemon
 
-      - name: Build Debug APK
+      - name: Collect artifacts
         run: |
-          ./gradlew assembleDebug --no-daemon
+          mkdir -p dist
+          cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)" dist/GSR-for-Minecraft.apk
+          cp core/build/libs/mcpe-gsr-cli.jar dist/mcpe-gsr-cli.jar
 
-      - name: Prepare Release Artifacts
-        id: prepare_artifact
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gsr-for-minecraft
+          path: dist/
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '')
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: gsr-for-minecraft
+          path: dist
+
+      - name: Determine tag
+        id: tag
         run: |
-          mkdir -p release-artifacts
-          # Locate built APK
-          APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "Error: No APK found after build!"
-            exit 1
-          fi
-          
-          # Copy with clean display name
-          cp "$APK_PATH" release-artifacts/CalAI-Android.apk
-          echo "apk_path=release-artifacts/CalAI-Android.apk" >> $GITHUB_OUTPUT
-          
-          # Determine tag
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            RELEASE_TAG="${{ github.event.inputs.tag_name }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag_name }}" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            RELEASE_TAG="v1.0.${{ github.run_number }}"
+            echo "tag=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           fi
-          echo "release_tag=$RELEASE_TAG" >> $GITHUB_OUTPUT
 
-      - name: Create GitHub Release and Upload APK
+      - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.prepare_artifact.outputs.release_tag }}
-          name: ${{ github.event.inputs.release_title || steps.prepare_artifact.outputs.release_tag }}
-          draft: false
-          prerelease: false
-          files: ${{ steps.prepare_artifact.outputs.apk_path }}
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: GSR for Minecraft ${{ steps.tag.outputs.tag }}
+          files: |
+            dist/GSR-for-Minecraft.apk
+            dist/mcpe-gsr-cli.jar
           body: |
-            ### 🥑 Cal AI — Android Release
-            
-            **APK Download:** [CalAI-Android.apk](https://github.com/${{ github.repository }}/releases/download/${{ steps.prepare_artifact.outputs.release_tag }}/CalAI-Android.apk)
+            ### Snapdragon GSR for Minecraft Bedrock
 
-            #### Features in this build:
-            - **Google Gemini Multimodal AI**: Natural language meal analysis and photo nutrition parsing.
-            - **CameraX Food Scanner**: Instant meal capture with viewfinder, torch toggle, and review interface.
-            - **Interactive Dashboard**: Circular Calorie progress ring and high-contrast macro bars (Protein, Carbs, Fats).
-            - **Offline Room Database**: Full history of logged meals with local persistence.
-            - **Adjustable Targets**: Personal daily calorie and macronutrient goal customization.
+            - **GSR-for-Minecraft.apk** — Android app: reads your installed Minecraft's upscaler,
+              swaps in Qualcomm Snapdragon Game Super Resolution and builds an importable `.mcpack`.
+            - **mcpe-gsr-cli.jar** — the same patcher for PC: `java -jar mcpe-gsr-cli.jar <apk|Upscaling.material.bin> out.mcpack`
+
+            Requires a shader loader (MaterialBinLoader-patched Minecraft) and Vibrant Visuals with
+            Upscaling set to TAAU. See the README for setup.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

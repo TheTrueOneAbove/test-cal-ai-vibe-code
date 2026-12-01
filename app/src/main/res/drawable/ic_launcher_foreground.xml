@@ -1,8 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_calai_logo_1792624076073"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <path android:fillColor="#FF5CAA3C" android:pathData="M22,42H46V54H22Z" />
+  <path android:fillColor="#FF86603E" android:pathData="M22,54H46V70H22Z" />
+  <path android:fillColor="#FFF0F0F0" android:pathData="M46,54H58V62H46Z" />
+  <path android:fillColor="#FFF0F0F0" android:pathData="M54,50H58V54H54Z" />
+  <path android:fillColor="#FFF0F0F0" android:pathData="M54,62H58V66H54Z" />
+  <path android:fillColor="#FFF0F0F0" android:pathData="M58,54H62V62H58Z" />
+  <path android:fillColor="#FF5CAA3C" android:pathData="M62,38H86V50H62Z" />
+  <path android:fillColor="#FF86603E" android:pathData="M62,50H86V74H62Z" />
+  <path android:fillColor="#FF3F7F28" android:pathData="M66,42H70V46H66Z" />
+  <path android:fillColor="#FF3F7F28" android:pathData="M78,46H82V50H78Z" />
+  <path android:fillColor="#FF5E4129" android:pathData="M62,54H66V58H62Z" />
+  <path android:fillColor="#FF5E4129" android:pathData="M74,58H78V62H74Z" />
+  <path android:fillColor="#FF5E4129" android:pathData="M82,66H86V70H82Z" />
+  <path android:fillColor="#FF5E4129" android:pathData="M66,66H70V70H66Z" />
+  <path android:fillColor="#FF3F7F28" android:pathData="M70,46H74V50H70Z" />
+  <path android:fillColor="#FFE23C32" android:pathData="M22,26H86V34H22Z" />
+</vector>
