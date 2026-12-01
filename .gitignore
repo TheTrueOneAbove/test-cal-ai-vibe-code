@@ -20,3 +20,4 @@ build/
 debug.keystore
 harness-out/
 local.properties
+mod/build-host-test/

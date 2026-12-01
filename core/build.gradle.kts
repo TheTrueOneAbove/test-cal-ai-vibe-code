@@ -21,6 +21,9 @@ dependencies {
 tasks.test {
   // optional: -Dgsr.vanillaTaau=/path/to/TAAU.Fragment.glsl to test against a real game shader
   systemProperty("gsr.vanillaTaau", System.getProperty("gsr.vanillaTaau") ?: "")
+  // optional: end-to-end fixture for mod/test/run_e2e.sh
+  systemProperty("dih.e2e.lib", System.getProperty("dih.e2e.lib") ?: "")
+  systemProperty("dih.e2e.out", System.getProperty("dih.e2e.out") ?: "")
   testLogging { events("passed", "skipped", "failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 

@@ -1,10 +1,6 @@
 package com.mcpegsr.core
 
-import java.io.ByteArrayOutputStream
 import java.util.Locale
-import java.util.zip.CRC32
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /** Writes the patched material into an importable Minecraft resource pack (.mcpack). */
 object McpackWriter {
@@ -70,34 +66,12 @@ object McpackWriter {
             |}
             |""".trimMargin()
 
-        // Plain zip: stored entries with sizes and CRC in the local headers (no data descriptors)
-        // and explicit folder entries, the layout every Bedrock importer accepts.
-        val bos = ByteArrayOutputStream()
-        ZipOutputStream(bos).use { zip ->
-            fun stored(name: String, data: ByteArray) {
-                val crc = CRC32().apply { update(data) }
-                val entry = ZipEntry(name).apply {
-                    method = ZipEntry.STORED
-                    size = data.size.toLong()
-                    compressedSize = data.size.toLong()
-                    this.crc = crc.value
-                }
-                zip.putNextEntry(entry)
-                zip.write(data)
-                zip.closeEntry()
-            }
-            stored("manifest.json", manifest.toByteArray(Charsets.UTF_8))
-            resource("/gsr/pack_icon.png")?.let { stored("pack_icon.png", it) }
-            resource("/gsr/LICENSE-SGSR.txt")?.let { stored("LICENSE-SGSR.txt", it) }
-            stored("renderer/", ByteArray(0))
-            stored("renderer/materials/", ByteArray(0))
-            stored("renderer/materials/${GsrPatcher.MATERIAL_FILE}", patchedMaterial)
-        }
-        return bos.toByteArray()
+        val zip = ZipBuilder().file("manifest.json", manifest.toByteArray(Charsets.UTF_8))
+        resourceBytes("/gsr/pack_icon.png")?.let { zip.file("pack_icon.png", it) }
+        resourceBytes("/gsr/LICENSE-SGSR.txt")?.let { zip.file("LICENSE-SGSR.txt", it) }
+        zip.file("renderer/materials/${GsrPatcher.MATERIAL_FILE}", patchedMaterial)
+        return zip.build()
     }
-
-    private fun resource(path: String): ByteArray? =
-        McpackWriter::class.java.getResourceAsStream(path)?.use { it.readBytes() }
 
     private fun jsonEscape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
 }

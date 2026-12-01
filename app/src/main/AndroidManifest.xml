@@ -3,12 +3,17 @@
 
   <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
-  <!-- Android 11+ package visibility: needed to find the installed Minecraft and its APK. -->
+  <!-- Android 11+ package visibility: find the installed Minecraft (its APK) and LeviLauncher. -->
   <queries>
     <package android:name="com.mojang.minecraftpe" />
+    <package android:name="org.levimc.launcher" />
     <intent>
       <action android:name="android.intent.action.VIEW" />
       <data android:mimeType="application/octet-stream" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:mimeType="application/zip" />
     </intent>
   </queries>
 

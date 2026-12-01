@@ -11,8 +11,23 @@ android {
     applicationId = "com.dihclient.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.1.0"
+
+    // The Dih Client native mod (mod/) is compiled into the APK; the app copies it into the
+    // .levipack it builds. LeviLauncher and Minecraft are arm64-only.
+    ndk { abiFilters += "arm64-v8a" }
+    externalNativeBuild {
+      cmake { arguments += "-DDIH_VERSION=1.1.0" }
+    }
+  }
+
+  ndkVersion = "28.2.13676358"
+  externalNativeBuild {
+    cmake {
+      path = file("../mod/CMakeLists.txt")
+      version = "3.22.1"
+    }
   }
 
   buildTypes {

@@ -37,15 +37,24 @@ jobs:
       - name: Install glslang (shader compile tests)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
 
-      - name: Test patcher and build
+      - name: Install Android NDK and CMake (native mod)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+
+      - name: Native mod tests (host, fake game)
         run: |
-          chmod +x gradlew
-          ./gradlew :core:test :core:cliJar :app:assembleDebug --no-daemon
+          chmod +x gradlew mod/test/*.sh
+          mod/test/run_host_test.sh "$RUNNER_TEMP/dih-host"
+
+      - name: Test patcher and build
+        run: ./gradlew :core:test :core:cliJar :app:assembleRelease --no-daemon
+
+      - name: App to mod end-to-end test
+        run: mod/test/run_e2e.sh "$RUNNER_TEMP/dih-host"
 
       - name: Collect artifacts
         run: |
           mkdir -p dist
-          cp "$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)" dist/Dih-Client.apk
+          cp "$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)" dist/Dih-Client.apk
           cp core/build/libs/mcpe-gsr-cli.jar dist/mcpe-gsr-cli.jar
 
       - name: Upload artifacts
@@ -91,11 +100,12 @@ jobs:
           body: |
             ### Dih Client — Minecraft Bedrock client
 
-            - **Dih-Client.apk** — Dih Client for Android. GSR feature: reads your installed Minecraft's upscaler,
-              swaps in Qualcomm Snapdragon Game Super Resolution and builds an importable `.mcpack`.
-            - **mcpe-gsr-cli.jar** — the same patcher for PC: `java -jar mcpe-gsr-cli.jar <apk|Upscaling.material.bin> out.mcpack`
+            - **Dih-Client.apk**: Dih Client for Android (arm64). Builds the Dih Client mod for
+              LeviLauncher: RenderDragon shader packs and Qualcomm Snapdragon GSR upscaling inside Minecraft.
+            - **mcpe-gsr-cli.jar**: GSR patcher for PC: `java -jar mcpe-gsr-cli.jar <apk|Upscaling.material.bin> out.mcpack`
 
-            Requires a shader loader (MaterialBinLoader-patched Minecraft) and Vibrant Visuals with
-            Upscaling set to TAAU. See the README for setup.
+            Play through [LeviLauncher for Android](https://github.com/LiteLDev/LeviLauncher-Android/releases)
+            with the Play Store Minecraft installed. For GSR, turn on Vibrant Visuals with Upscaling set to TAAU.
+            See the README for setup.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

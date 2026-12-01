@@ -18,6 +18,8 @@ data class GsrConfig(
     val currentWeightMotion: Float = 0.25f,
     /** Left half of the screen shows plain bilinear upscaling for comparison. */
     val debugSplit: Boolean = false,
+    /** Draw a small "DIH GSR" badge in the corner so it is obvious GSR is the active upscaler. */
+    val badge: Boolean = true,
 ) {
     fun validated(): GsrConfig = copy(
         edgeThreshold255 = edgeThreshold255.coerceIn(1f, 32f),
@@ -37,6 +39,7 @@ data class GsrConfig(
             "GSR_CURRENT_WEIGHT ${f(c.currentWeight)}",
             "GSR_CURRENT_WEIGHT_MOTION ${f(c.currentWeightMotion)}",
             "GSR_DEBUG_SPLIT ${if (c.debugSplit) 1 else 0}",
+            "GSR_BADGE ${if (c.badge) 1 else 0}",
         )
     }
 }

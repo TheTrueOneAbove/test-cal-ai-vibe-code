@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -69,6 +71,9 @@ import java.io.File
 import java.util.Locale
 
 private val Accent = Color(0xFFE23C32)
+private val Good = Color(0xFF7BD88F)
+private val Muted = Color(0xFF9AA5B1)
+private val Warn = Color(0xFFE8C15A)
 
 class MainActivity : ComponentActivity() {
     private val vm: GsrViewModel by viewModels()
@@ -86,27 +91,30 @@ class MainActivity : ComponentActivity() {
                     surfaceVariant = Color(0xFF1B2229),
                 )
             ) {
-                GsrScreen(vm)
+                DihScreen(vm)
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        vm.refreshMinecraft()
+        vm.refreshInstalledApps()
     }
 }
 
 @Composable
-private fun GsrScreen(vm: GsrViewModel) {
+private fun DihScreen(vm: GsrViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val pickGame = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.loadFromUri(uri)
     }
+    val pickShader = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importShader(uri)
+    }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val file = state.pack?.file
+        val file = state.build?.file
         if (uri != null && file != null) copyTo(context, file, uri)
     }
 
@@ -121,19 +129,21 @@ private fun GsrScreen(vm: GsrViewModel) {
     ) {
         Text("Dih Client", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
         Text(
-            "Minecraft Bedrock client. Feature: Snapdragon GSR, Qualcomm's Game Super Resolution upscaler for Vibrant Visuals. " +
-                "Render the world at a lower resolution for more FPS and let GSR rebuild sharp edges.",
+            "Minecraft Bedrock client for Android. Adds RenderDragon shader support and Snapdragon GSR " +
+                "upscaling to Minecraft, running through LeviLauncher.",
             color = Color(0xFFB8C2CC),
         )
 
-        GameCard(state, onInstalled = vm::loadFromInstalled, onPick = { pickFile.launch(arrayOf("*/*")) })
-        SettingsCard(state.config, vm::updateConfig, vm::resetConfig)
+        LauncherCard(state)
+        GameCard(state, onInstalled = vm::loadFromInstalled, onPick = { pickGame.launch(arrayOf("*/*")) })
+        ShadersCard(state, vm, onImport = { pickShader.launch(arrayOf("*/*")) })
+        GsrCard(state, vm)
         PreviewCard(state, vm)
-        BuildCard(state, vm, onSaveAs = { saveAs.launch("Snapdragon_GSR.mcpack") })
+        BuildCard(state, vm, onSaveAs = { state.build?.file?.let { saveAs.launch(it.name) } })
         HowToCard()
         Text(
-            "Snapdragon GSR © Qualcomm Innovation Center, Inc. (BSD-3-Clause). Not affiliated with Mojang, " +
-                "Microsoft or Qualcomm. Snapdragon is a trademark of Qualcomm Incorporated.",
+            "Snapdragon GSR © Qualcomm Innovation Center, Inc. (BSD-3-Clause). Not affiliated with Mojang, Microsoft, " +
+                "Qualcomm or LiteLDev. Snapdragon is a trademark of Qualcomm Incorporated.",
             fontSize = 11.sp, color = Color(0xFF7A8590),
         )
     }
@@ -148,6 +158,14 @@ private fun GsrScreen(vm: GsrViewModel) {
             onDismissRequest = vm::dismissError,
             confirmButton = { TextButton(onClick = vm::dismissError) { Text("OK") } },
             title = { Text("Something went wrong") },
+            text = { Text(msg) },
+        )
+    }
+    state.notice?.let { msg ->
+        AlertDialog(
+            onDismissRequest = vm::dismissNotice,
+            confirmButton = { TextButton(onClick = vm::dismissNotice) { Text("OK") } },
+            title = { Text("Shader pack added") },
             text = { Text(msg) },
         )
     }
@@ -167,13 +185,28 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, fontSize = 13.sp, color = Color(0xFF9AA5B1))
+private fun Hint(text: String) = Text(text, fontSize = 13.sp, color = Muted)
 
 @Composable
-private fun GameCard(state: GsrViewModel.UiState, onInstalled: () -> Unit, onPick: () -> Unit) = Section("1 · Game file") {
+private fun LauncherCard(state: GsrViewModel.UiState) = Section("LeviLauncher") {
+    val context = LocalContext.current
+    if (state.leviLauncherInstalled) {
+        Text("✔ LeviLauncher is installed", color = Good, fontWeight = FontWeight.Medium)
+        Hint("Dih Client builds a mod that LeviLauncher loads into Minecraft. Play through LeviLauncher.")
+    } else {
+        Hint(
+            "Dih Client runs inside Minecraft as a LeviLauncher mod. Install LeviLauncher (free, open source) and " +
+                "keep the Play Store Minecraft installed."
+        )
+        OutlinedButton(onClick = { openUrl(context, GsrViewModel.LEVILAUNCHER_URL) }) { Text("Get LeviLauncher") }
+    }
+}
+
+@Composable
+private fun GameCard(state: GsrViewModel.UiState, onInstalled: () -> Unit, onPick: () -> Unit) = Section("1 · Game file (for GSR)") {
     val mc = state.minecraft
     if (mc != null) {
-        Hint("Minecraft ${mc.versionName ?: ""} is installed (${mc.apks.size} APK file(s)).")
+        Hint("Minecraft ${mc.versionName ?: ""} is installed. GSR is built from this version's own upscaler.")
     } else {
         Hint("Minecraft (com.mojang.minecraftpe) was not found. Pick its APK, or Upscaling.material.bin extracted from it.")
     }
@@ -182,42 +215,74 @@ private fun GameCard(state: GsrViewModel.UiState, onInstalled: () -> Unit, onPic
         OutlinedButton(onClick = onPick, enabled = !state.busy) { Text("Pick APK / file") }
     }
     state.source?.let {
-        Text("✔ ${it.label}", color = Color(0xFF7BD88F), fontWeight = FontWeight.Medium)
-        Text(it.detail, fontSize = 12.sp, color = Color(0xFF9AA5B1), fontFamily = FontFamily.Monospace)
+        Text("✔ ${it.label}", color = Good, fontWeight = FontWeight.Medium)
+        Text(it.detail, fontSize = 12.sp, color = Muted, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun ShadersCard(state: GsrViewModel.UiState, vm: GsrViewModel, onImport: () -> Unit) = Section("2 · Shaders") {
+    Hint(
+        "Import RenderDragon shader packs (.mcpack or .zip with renderer/materials/*.material.bin, e.g. Newb). " +
+            "Packs lower in the list win when two replace the same file."
+    )
+    Button(onClick = onImport, enabled = !state.busy) { Text("Import shader pack") }
+    if (state.shaders.isEmpty()) Hint("No shader packs yet.")
+    state.shaders.forEachIndexed { index, s ->
+        if (index > 0) HorizontalDivider(color = Color(0xFF2A333C))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(s.name, color = Color.White, fontWeight = FontWeight.Medium)
+                Text("${s.materials.size} file(s): ${s.materials.joinToString { it.removeSuffix(".material.bin") }}",
+                    fontSize = 12.sp, color = Muted, maxLines = 2)
+            }
+            Switch(checked = s.enabled, onCheckedChange = { vm.setShaderEnabled(s.id, it) })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { vm.moveShader(s.id, -1) }, enabled = index > 0) { Text("↑ Up") }
+            TextButton(onClick = { vm.moveShader(s.id, +1) }, enabled = index < state.shaders.lastIndex) { Text("↓ Down") }
+            TextButton(onClick = { vm.deleteShader(s.id) }) { Text("Remove", color = Accent) }
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsCard(config: GsrConfig, onChange: (GsrConfig) -> Unit, onReset: () -> Unit) = Section("2 · GSR settings") {
+private fun GsrCard(state: GsrViewModel.UiState, vm: GsrViewModel) = Section("3 · Snapdragon GSR") {
+    val config = state.config
+    SwitchRow("Include GSR upscaler", state.gsrEnabled) { vm.setGsrEnabled(it) }
+    Hint("Qualcomm Game Super Resolution replaces Minecraft's TAAU upscaler (Vibrant Visuals).")
+    if (!state.gsrEnabled) return@Section
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = config.temporal, onClick = { onChange(config.copy(temporal = true)) }, label = { Text("GSR + temporal") })
-        FilterChip(selected = !config.temporal, onClick = { onChange(config.copy(temporal = false)) }, label = { Text("GSR only") })
+        FilterChip(selected = config.temporal, onClick = { vm.updateConfig(config.copy(temporal = true)) }, label = { Text("GSR + temporal") })
+        FilterChip(selected = !config.temporal, onClick = { vm.updateConfig(config.copy(temporal = false)) }, label = { Text("GSR only") })
     }
     Hint(
         if (config.temporal) "Recommended. GSR rebuilds each frame, then the game's TAA history smooths out shimmering."
         else "Pure single-pass SGSR, exactly as Qualcomm ships it. Sharper, but edges may shimmer because the game jitters the camera."
     )
-    LabeledSlider("Edge sharpness", config.edgeSharpness, 1f..2f, "%.2f") { onChange(config.copy(edgeSharpness = it)) }
+    LabeledSlider("Edge sharpness", config.edgeSharpness, 1f..2f, "%.2f") { vm.updateConfig(config.copy(edgeSharpness = it)) }
     LabeledSlider("Edge threshold (/255)", config.edgeThreshold255, 2f..16f, "%.0f") {
-        onChange(config.copy(edgeThreshold255 = it.roundToHalf()))
+        vm.updateConfig(config.copy(edgeThreshold255 = Math.round(it * 2f) / 2f))
     }
     if (config.temporal) {
-        LabeledSlider("New-frame weight", config.currentWeight, 0.05f..0.3f, "%.2f") { onChange(config.copy(currentWeight = it)) }
+        LabeledSlider("New-frame weight", config.currentWeight, 0.05f..0.3f, "%.2f") { vm.updateConfig(config.copy(currentWeight = it)) }
     }
-    SwitchRow("Edge-direction weights", config.useEdgeDirection) { onChange(config.copy(useEdgeDirection = it)) }
-    SwitchRow("Split screen (left: bilinear)", config.debugSplit) { onChange(config.copy(debugSplit = it)) }
-    TextButton(onClick = onReset) { Text("Reset to defaults") }
+    SwitchRow("Edge-direction weights", config.useEdgeDirection) { vm.updateConfig(config.copy(useEdgeDirection = it)) }
+    SwitchRow("Show \"DIH GSR\" badge in game", config.badge) { vm.updateConfig(config.copy(badge = it)) }
+    SwitchRow("Split screen (left: bilinear)", config.debugSplit) { vm.updateConfig(config.copy(debugSplit = it)) }
+    Row {
+        TextButton(onClick = vm::resetConfig) { Text("Reset to defaults") }
+        TextButton(onClick = vm::buildMcpack, enabled = state.source != null && !state.busy) { Text("Export GSR .mcpack") }
+    }
 }
-
-private fun Float.roundToHalf() = Math.round(this * 2f) / 2f
 
 @Composable
 private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, fmt: String, onChange: (Float) -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, color = Color.White)
-            Text(String.format(Locale.ROOT, fmt, value), color = Color(0xFF9AA5B1), fontFamily = FontFamily.Monospace)
+            Text(String.format(Locale.ROOT, fmt, value), color = Muted, fontFamily = FontFamily.Monospace)
         }
         Slider(value = value, onValueChange = onChange, valueRange = range)
     }
@@ -226,14 +291,14 @@ private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPoin
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Color.White)
+        Text(label, color = Color.White, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PreviewCard(state: GsrViewModel.UiState, vm: GsrViewModel) = Section("Preview on this GPU") {
+private fun PreviewCard(state: GsrViewModel.UiState, vm: GsrViewModel) = Section("GSR preview on this GPU") {
     Hint("Test scene rendered at ${(state.renderScale * 100).toInt()}% and upscaled with your settings, magnified 3×.")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (s in listOf(0.5f, 0.67f, 0.75f)) {
@@ -242,8 +307,8 @@ private fun PreviewCard(state: GsrViewModel.UiState, vm: GsrViewModel) = Section
     }
     Box(Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp))) {
         GsrPreviewView(state.config, state.renderScale, zoom = 3, onError = vm::reportPreviewError)
-        Text("Bilinear", Modifier.align(Alignment.TopStart).padding(8.dp), color = Color.White, fontSize = 12.sp)
-        Text("Snapdragon GSR", Modifier.align(Alignment.TopEnd).padding(8.dp), color = Color.White, fontSize = 12.sp)
+        Text("Bilinear", Modifier.align(Alignment.BottomStart).padding(8.dp), color = Color.White, fontSize = 12.sp)
+        Text("Snapdragon GSR", Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.White, fontSize = 12.sp)
     }
     state.previewError?.let { Text(it, color = Accent, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
 }
@@ -282,72 +347,92 @@ private fun GsrPreviewView(config: GsrConfig, renderScale: Float, zoom: Int, onE
 }
 
 @Composable
-private fun BuildCard(state: GsrViewModel.UiState, vm: GsrViewModel, onSaveAs: () -> Unit) = Section("3 · Build the pack") {
+private fun BuildCard(state: GsrViewModel.UiState, vm: GsrViewModel, onSaveAs: () -> Unit) = Section("4 · Build the Dih Client mod") {
     val context = LocalContext.current
-    Button(
-        onClick = vm::buildPack,
-        enabled = state.source != null && !state.busy,
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(if (state.pack == null) "Build GSR resource pack" else "Rebuild") }
-    if (state.source == null) Hint("Load the game file first (step 1).")
+    val enabledShaders = state.shaders.count { it.enabled }
+    Hint(
+        "Includes: " + listOfNotNull(
+            if (state.gsrEnabled) "Snapdragon GSR" else null,
+            if (enabledShaders > 0) "$enabledShaders shader pack(s)" else null,
+        ).ifEmpty { listOf("nothing yet") }.joinToString(" + ")
+    )
+    Button(onClick = vm::buildMod, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+        Text(if (state.build?.kind == GsrViewModel.BuildResult.Kind.MOD) "Rebuild mod" else "Build mod for LeviLauncher")
+    }
 
-    state.pack?.let { pack ->
-        Text("✔ ${pack.file.name} · ${pack.file.length() / 1024} KB", color = Color(0xFF7BD88F), fontWeight = FontWeight.Medium)
-        Text(
-            "GPU: ${pack.gpu.renderer}\n${pack.gpu.log}" +
-                if (pack.gpu.isAdreno) "\nSnapdragon / Adreno GPU detected — GSR is tuned for this hardware." else "",
-            fontSize = 12.sp, color = Color(0xFF9AA5B1), fontFamily = FontFamily.Monospace,
-        )
-        pack.warnings.forEach { Text("⚠ $it", fontSize = 12.sp, color = Color(0xFFE8C15A)) }
+    state.build?.let { b ->
+        Text("✔ ${b.file.name} · ${b.file.length() / 1024} KB", color = Good, fontWeight = FontWeight.Medium)
+        b.lines.forEach { Text(it, fontSize = 12.sp, color = Muted, fontFamily = FontFamily.Monospace) }
+        b.gpu?.let { gpu ->
+            Text(
+                "GPU check: ${gpu.renderer} · ${gpu.log}" +
+                    if (gpu.isAdreno) "\nSnapdragon / Adreno GPU: GSR is tuned for this hardware." else "",
+                fontSize = 12.sp, color = Muted, fontFamily = FontFamily.Monospace,
+            )
+        }
+        b.warnings.forEach { Text("⚠ $it", fontSize = 12.sp, color = Warn) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { openInMinecraft(context, pack.file) }) { Text("Import") }
-            OutlinedButton(onClick = { share(context, pack.file) }) { Text("Share") }
+            if (b.kind == GsrViewModel.BuildResult.Kind.MOD) {
+                Button(onClick = { openWith(context, b.file, GsrViewModel.LEVILAUNCHER_PACKAGE, "application/zip") }) {
+                    Text("Add to LeviLauncher")
+                }
+            } else {
+                Button(onClick = { openWith(context, b.file, MinecraftLocator.PACKAGE, "application/octet-stream") }) {
+                    Text("Import to Minecraft")
+                }
+            }
+            OutlinedButton(onClick = { share(context, b.file) }) { Text("Share") }
             OutlinedButton(onClick = onSaveAs) { Text("Save…") }
         }
     }
 }
 
 @Composable
-private fun HowToCard() = Section("How to use it in Minecraft") {
+private fun HowToCard() = Section("How to play with Dih Client") {
     val steps = listOf(
-        "Minecraft only loads custom shaders (.material.bin) with a shader loader: a MaterialBinLoader-patched " +
-            "Minecraft / launcher on Android, or BetterRenderDragon on Windows. Vanilla Minecraft ignores them.",
-        "Tap Import and activate \"$PACK\" in Settings → Global Resources. If the import does not start, " +
-            "tap Save… and open the saved .mcpack from your Files app.",
-        "Settings → Video: turn on Vibrant Visuals, set Upscaling to TAAU (GSR replaces the TAAU upscaler).",
-        "Lower the resolution / render scale slider (50–75%) to gain FPS. GSR does the upscaling.",
-        "Turn on Split screen above and rebuild to compare bilinear (left) and GSR (right) in game.",
-        "After a Minecraft update, rebuild the pack from the new game version.",
+        "Install LeviLauncher and keep the Play Store Minecraft installed (LeviLauncher needs your own copy).",
+        "Here: load the game file, import shader packs, set up GSR, then Build mod.",
+        "Tap Add to LeviLauncher. If nothing opens: Save… the .levipack, then in LeviLauncher open Mods → Import and pick it.",
+        "In LeviLauncher make sure \"Dih Client\" is enabled, then start Minecraft from LeviLauncher.",
+        "For GSR: Settings → Video → turn on Vibrant Visuals, set Upscaling to TAAU, lower the resolution slider (50–75%).",
+        "Proof it works: the \"DIH GSR\" badge appears in the top-left corner; Split screen shows bilinear vs GSR side by side.",
+        "Shaders that replace the classic renderer (like Newb) show up with Vibrant Visuals off.",
+        "After a Minecraft update, rebuild the mod here. GSR is skipped automatically if it no longer matches the game.",
     )
     steps.forEachIndexed { i, s ->
         Row {
-            Text("${i + 1}.", color = Accent, modifier = Modifier.size(width = 22.dp, height = 20.dp))
+            Text("${i + 1}.", color = Accent, modifier = Modifier.width(22.dp))
             Spacer(Modifier.size(4.dp))
             Text(s, fontSize = 14.sp, color = Color(0xFFD5DCE3))
         }
     }
 }
 
-private const val PACK = "Snapdragon GSR Upscaler"
-
 private fun packUri(context: Context, file: File): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
-private fun openInMinecraft(context: Context, file: File) {
+private fun openWith(context: Context, file: File, targetPackage: String, mime: String) {
     val uri = packUri(context, file)
     val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, "application/octet-stream")
+        .setDataAndType(uri, mime)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    // ClipData carries the read grant through the chooser as well
     intent.clipData = ClipData.newRawUri(file.name, uri)
     try {
-        context.startActivity(Intent(intent).setPackage(MinecraftLocator.PACKAGE))
+        context.startActivity(Intent(intent).setPackage(targetPackage))
     } catch (_: ActivityNotFoundException) {
         try {
-            context.startActivity(Intent.createChooser(intent, "Open the pack with"))
+            context.startActivity(Intent.createChooser(intent, "Open ${file.name} with"))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "No app can open .mcpack files", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "No app can open ${file.name}. Use Save… instead.", Toast.LENGTH_LONG).show()
         }
+    }
+}
+
+private fun openUrl(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, url, Toast.LENGTH_LONG).show()
     }
 }
 
@@ -358,7 +443,7 @@ private fun share(context: Context, file: File) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     intent.clipData = ClipData.newRawUri(file.name, uri)
-    context.startActivity(Intent.createChooser(intent, "Share GSR pack"))
+    context.startActivity(Intent.createChooser(intent, "Share ${file.name}"))
 }
 
 private fun copyTo(context: Context, file: File, uri: Uri) {

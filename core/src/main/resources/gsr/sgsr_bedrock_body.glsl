@@ -48,6 +48,9 @@
 #ifndef GSR_DEBUG_SPLIT
 #define GSR_DEBUG_SPLIT 0
 #endif
+#ifndef GSR_BADGE
+#define GSR_BADGE 0
+#endif
 
 // ---------------------------------------------------------------------------------------------
 // HDR <-> perceptual space. SGSR is tuned for [0,1] LDR input (8/255 edge threshold, 23/255
@@ -244,6 +247,36 @@ mediump vec3 gsrClipToBox(mediump vec3 boxMin, mediump vec3 boxMax, mediump vec3
 }
 #endif
 
+#if GSR_BADGE
+// 3x5 pixel font for "DIH GSR": 5 rows of 3 bits, top row in bits 14..12, left column = high bit.
+int gsrGlyph(int index) {
+    if (index == 0) return 27502; // D
+    if (index == 1) return 29847; // I
+    if (index == 2) return 23533; // H
+    if (index == 4) return 14699; // G
+    if (index == 5) return 14478; // S
+    if (index == 6) return 27565; // R
+    return 0;                     // space
+}
+
+// Small badge in the top-left corner: proof in game that this shader is the active upscaler.
+mediump vec3 gsrDrawBadge(highp vec2 outPixel, mediump vec3 color) {
+    highp float px = max(2.0, floor(DisplayResolution.y / 160.0)); // one font pixel, in screen pixels
+    highp vec2 q = vec2(outPixel.x, DisplayResolution.y - outPixel.y) / px - vec2(3.0);
+    if (q.x < -1.0 || q.x >= 28.0 || q.y < -1.0 || q.y >= 6.0) return color;
+    color = mix(color, vec3(0.02), 0.65);
+    int cx = int(floor(q.x));
+    int cy = int(floor(q.y));
+    if (cx < 0 || cy < 0 || cy >= 5) return color;
+    int ch = cx / 4;
+    int col = cx - ch * 4;
+    if (ch >= 7 || col >= 3) return color;
+    int bit = 14 - (cy * 3 + col);
+    if (((gsrGlyph(ch) >> bit) & 1) == 1) color = ch < 3 ? vec3(0.62, 0.12, 0.10) : vec3(0.92);
+    return color;
+}
+#endif
+
 void main() {
     highp vec2 uv = GSR_UV.xy;
     highp vec2 outPixel = floor(DisplayResolution.xy * uv) + vec2(0.5);
@@ -304,6 +337,10 @@ void main() {
     if (abs(outPixel.x - DisplayResolution.x * 0.5) < 1.0) {
         result = vec3(0.5, 0.0, 0.0);
     }
+#endif
+
+#if GSR_BADGE
+    result = gsrDrawBadge(outPixel, result);
 #endif
 
     GSR_OUT = vec4(gsrFromPerceptual(result), 0.0);
